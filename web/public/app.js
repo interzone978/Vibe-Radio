@@ -1,0 +1,156 @@
+// Public page logic. Data comes from /api/nowplaying (see THEMING.md).
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const audio = $("audio");
+  let playing = false;
+  let lastId = null;
+  let current = null;
+
+  // ---------- player
+  function setPlaying(on) {
+    playing = on;
+    $("icon-play").hidden = on;
+    $("icon-stop").hidden = !on;
+    $("play-label").textContent = on ? "Stop" : "Listen";
+    if ("mediaSession" in navigator) navigator.mediaSession.playbackState = on ? "playing" : "paused";
+  }
+  function start() {
+    audio.src = "/stream?t=" + Date.now();      // always join the live stream
+    audio.volume = parseFloat($("volume").value);
+    audio.play().then(() => setPlaying(true)).catch(() => setPlaying(false));
+  }
+  function stop() {
+    audio.pause();
+    audio.removeAttribute("src");
+    audio.load();
+    setPlaying(false);
+  }
+  $("play").addEventListener("click", () => (playing ? stop() : start()));
+  $("volume").addEventListener("input", (e) => { audio.volume = parseFloat(e.target.value); });
+  audio.addEventListener("error", () => { if (playing) setPlaying(false); });
+
+  // Lock-screen / car display controls
+  if ("mediaSession" in navigator) {
+    navigator.mediaSession.setActionHandler("play", start);
+    navigator.mediaSession.setActionHandler("pause", stop);
+    navigator.mediaSession.setActionHandler("stop", stop);
+  }
+  function updateMediaSession(d) {
+    if (!("mediaSession" in navigator) || !d.now) return;
+    const abs = new URL(d.now.art, location.href).href;
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: d.now.title || "", artist: d.now.artist || "", album: d.now.album || d.station,
+      artwork: [{ src: abs, sizes: "500x500" }, { src: new URL("icon-512.png", location.href).href, sizes: "512x512", type: "image/png" }],
+    });
+  }
+
+  // ---------- likes
+  $("like").addEventListener("click", async () => {
+    if (!current) return;
+    const r = await fetch("/api/like", { method: "POST", headers: { "Content-Type": "application/json" },
+                                         body: JSON.stringify({ id: current.id }) }).then((x) => x.json()).catch(() => null);
+    if (r && r.ok) showLike(r.liked, r.likes);
+  });
+  function showLike(liked, n) {
+    $("like").classList.toggle("on", !!liked);
+    $("likeCount").textContent = n ? n : "";
+  }
+
+  // ---------- requests
+  $("reqToggle").addEventListener("click", () => { $("reqPanel").hidden = !$("reqPanel").hidden; if (!$("reqPanel").hidden) $("reqQ").focus(); });
+  let searchTimer = null;
+  $("reqQ").addEventListener("input", () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(async () => {
+      const q = $("reqQ").value.trim();
+      const ul = $("reqResults");
+      if (q.length < 3) { ul.innerHTML = ""; return; }
+      const r = await fetch("/api/request/search?q=" + encodeURIComponent(q)).then((x) => x.json()).catch(() => null);
+      ul.innerHTML = "";
+      if (!r || !r.ok) { $("reqMsg").textContent = (r && r.message) || "Search isn't available right now."; return; }
+      if (!r.results.length) { $("reqMsg").textContent = "No matches."; return; }
+      $("reqMsg").textContent = "";
+      for (const t of r.results) {
+        const li = document.createElement("li");
+        const span = document.createElement("span");
+        span.textContent = `${t.artist} – ${t.title}`;
+        const b = document.createElement("button");
+        b.textContent = "Request";
+        b.onclick = async () => {
+          const res = await fetch("/api/request", { method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id: t.id, name: $("reqName").value }) }).then((x) => x.json()).catch(() => null);
+          $("reqMsg").textContent = (res && res.message) || "Something went wrong.";
+          if (res && res.ok) { ul.innerHTML = ""; $("reqQ").value = ""; }
+        };
+        li.append(span, b);
+        ul.append(li);
+      }
+    }, 350);
+  });
+
+  // ---------- rendering
+  function timeAgo(ts, now) {
+    const m = Math.max(0, Math.round((now - ts) / 60));
+    if (m < 1) return "just now";
+    if (m < 60) return m + " min ago";
+    return Math.floor(m / 60) + " hr ago";
+  }
+
+  function render(d) {
+    document.title = d.now ? `${d.now.artist} – ${d.now.title} | ${d.station}` : d.station;
+    $("station").textContent = d.station;
+    $("show").hidden = !d.show;
+    $("show").textContent = d.show ? "On now: " + d.show : "";
+    const n = d.now;
+    current = n;
+    if (n) {
+      $("title").textContent = n.title || "";
+      $("artist").textContent = n.artist || "";
+      $("album").textContent = [n.album, n.year].filter(Boolean).join(" · ");
+      $("newBadge").hidden = !n.is_new;
+      if (n.id !== lastId) {
+        lastId = n.id;
+        const img = $("art");
+        img.hidden = true;
+        img.onload = () => { img.hidden = false; };
+        img.onerror = () => { img.hidden = true; };
+        img.src = n.art;
+        updateMediaSession(d);
+      }
+      $("like").hidden = !d.features.likes;
+      if (d.features.likes) showLike(n.liked, n.likes);
+    }
+    $("nextBox").hidden = !d.next;
+    if (d.next) $("nextText").textContent = `${d.next.artist} – ${d.next.title}`;
+    $("requestBox").hidden = !d.features.requests;
+
+    const ol = $("recent");
+    ol.innerHTML = "";
+    for (const t of d.recent) {
+      const li = document.createElement("li");
+      const img = document.createElement("img");
+      img.loading = "lazy";
+      img.alt = "";
+      img.src = t.art;
+      img.onerror = () => { img.replaceWith(Object.assign(document.createElement("div"), { className: "ph" })); };
+      const txt = document.createElement("div");
+      const tt = document.createElement("div"); tt.className = "t"; tt.textContent = t.title;
+      const aa = document.createElement("div"); aa.className = "a"; aa.textContent = t.artist;
+      txt.append(tt, aa);
+      const time = document.createElement("time");
+      time.textContent = timeAgo(t.started, d.server_time);
+      li.append(img, txt, time);
+      ol.append(li);
+    }
+    $("listeners").textContent = d.listeners === 1 ? "1 listener" : `${d.listeners} listeners`;
+  }
+
+  async function poll() {
+    try {
+      const r = await fetch("/api/nowplaying", { cache: "no-store" });
+      if (r.ok) render(await r.json());
+    } catch (e) { /* try again next tick */ }
+  }
+  poll();
+  setInterval(poll, 5000);
+})();

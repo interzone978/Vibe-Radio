@@ -1,0 +1,133 @@
+"""Name normalization and genre families."""
+import re
+import unicodedata
+
+_FEAT = re.compile(r"\s*[\(\[]?\s*\b(feat\.?|ft\.?|featuring|with|vs\.?|versus)\s+.*$", re.I)
+_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
+# Separators that join several artists, but are also used inside real band names
+# ("Simon & Garfunkel", "Earth, Wind & Fire"): only split when the first name exists on its own.
+_JOINERS = re.compile(r"\s*(?:&|\+|/|,|\band\b|\bx\b)\s*", re.I)
+
+
+def clean_mbid(value):
+    """First valid MusicBrainz ID in a tag (tags can hold several, e.g. for duets), or ''."""
+    m = _UUID.search(value or "")
+    return m.group(0).lower() if m else ""
+
+
+def first_credited(name):
+    """'Muddy Waters & Johnny Winter' -> 'Muddy Waters' (None if there's nothing to split)."""
+    if not name:
+        return None
+    base = _FEAT.sub("", name).strip()
+    parts = [p for p in _JOINERS.split(base) if p.strip()]
+    return parts[0].strip() if len(parts) > 1 else None
+_PAREN = re.compile(r"\s*[\(\[][^\)\]]*[\)\]]")
+_DASH_SUFFIX = re.compile(r"\s+-\s+(.*(remaster|version|mix|edit|live|mono|stereo|demo|take|single).*)$", re.I)
+_NONWORD = re.compile(r"[^0-9a-z]+")
+
+
+def strip_accents(s):
+    return "".join(c for c in unicodedata.normalize("NFKD", s) if not unicodedata.combining(c))
+
+
+def artist_key(name):
+    if not name:
+        return ""
+    s = strip_accents(name).lower().strip()
+    s = _FEAT.sub("", s)
+    s = s.replace("&", " and ")
+    if s.startswith("the "):
+        s = s[4:]
+    return _NONWORD.sub(" ", s).strip()
+
+
+def title_key(title, loose=False):
+    if not title:
+        return ""
+    s = strip_accents(title).lower().strip()
+    s = _FEAT.sub("", s)
+    if loose:
+        s = _PAREN.sub("", s)
+        s = _DASH_SUFFIX.sub("", s)
+    s = s.replace("&", " and ")
+    return _NONWORD.sub(" ", s).strip()
+
+
+# Ordered: first match wins. Checked against lowercased genre text / tags.
+GENRE_FAMILIES = [
+    ("metal", ["metal", "grindcore", "thrash", "doom", "sludge", "djent", "metalcore", "nwobhm", "deathcore"]),
+    ("noise/industrial", ["noise", "industrial", "no wave", "power electronics", "ebm"]),
+    ("punk", ["punk", "hardcore", "emo", "oi!", "riot grrrl", "screamo"]),
+    ("blues", ["blues", "boogie"]),
+    ("jazz", ["jazz", "bebop", "bop", "swing", "big band", "fusion", "dixieland"]),
+    ("hip hop", ["hip hop", "hip-hop", "hiphop", "rap", "trap", "grime", "boom bap"]),
+    ("soul/funk", ["soul", "r&b", "rnb", "rhythm and blues", "funk", "motown", "disco", "gospel", "doo wop", "doo-wop"]),
+    ("electronic", ["electronic", "electronica", "techno", "house", "ambient", "idm", "trance", "drum and bass", "dnb",
+                    "jungle", "dubstep", "synth", "electro", "trip hop", "trip-hop", "downtempo", "breakbeat", "edm", "krautrock"]),
+    ("reggae/ska", ["reggae", "ska", "dub", "dancehall", "rocksteady"]),
+    ("country/folk", ["country", "folk", "bluegrass", "americana", "singer-songwriter", "singer/songwriter", "honky", "outlaw", "cajun"]),
+    ("classical", ["classical", "opera", "baroque", "orchestral", "symphon", "chamber", "romantic era", "contemporary classical"]),
+    ("soundtrack", ["soundtrack", "score", "musical", "show tunes"]),
+    ("latin/world", ["latin", "world", "afro", "bossa", "samba", "salsa", "cumbia", "flamenco", "celtic", "k-pop", "j-pop", "highlife"]),
+    ("pop", ["pop", "easy listening", "adult contemporary", "schlager", "lounge"]),
+    ("rock", ["rock", "alternative", "indie", "grunge", "new wave", "psychedel", "shoegaze", "post-punk", "garage", "britpop",
+              "surf", "rockabilly", "glam", "prog", "math"]),
+]
+
+FAMILY_NAMES = [f for f, _ in GENRE_FAMILIES] + ["other"]
+
+# Which genre groups sit next to each other. Moving to a neighbour sounds natural; a jump to a far
+# group happens over two or three songs instead of one (how strictly: the "Genre jump size" setting).
+_NEAR = {
+    "rock": ["punk", "metal", "pop", "blues", "country/folk", "noise/industrial"],
+    "punk": ["rock", "metal", "noise/industrial", "reggae/ska"],
+    "metal": ["rock", "punk", "noise/industrial"],
+    "noise/industrial": ["punk", "metal", "rock", "electronic"],
+    "blues": ["rock", "soul/funk", "jazz", "country/folk"],
+    "jazz": ["blues", "soul/funk", "latin/world", "classical", "soundtrack"],
+    "soul/funk": ["blues", "jazz", "hip hop", "pop", "reggae/ska"],
+    "hip hop": ["soul/funk", "electronic", "reggae/ska"],
+    "electronic": ["noise/industrial", "hip hop", "pop", "soundtrack", "reggae/ska"],
+    "reggae/ska": ["punk", "soul/funk", "hip hop", "latin/world", "electronic"],
+    "country/folk": ["rock", "blues", "pop", "latin/world"],
+    "classical": ["soundtrack", "jazz"],
+    "soundtrack": ["classical", "electronic", "jazz", "pop"],
+    "latin/world": ["jazz", "reggae/ska", "country/folk", "pop"],
+    "pop": ["rock", "soul/funk", "electronic", "country/folk", "soundtrack", "latin/world"],
+}
+GENRE_NEIGHBOURS = {f: set() for f in FAMILY_NAMES}
+for _f, _ns in _NEAR.items():
+    for _n in _ns:
+        GENRE_NEIGHBOURS[_f].add(_n)
+        GENRE_NEIGHBOURS[_n].add(_f)      # always both ways
+
+# ID3v1 numeric genres sometimes appear as "(17)" etc.
+_ID3V1 = {0: "blues", 1: "classic rock", 2: "country", 3: "dance", 4: "disco", 5: "funk", 6: "grunge", 7: "hip-hop",
+          8: "jazz", 9: "metal", 10: "new age", 11: "oldies", 12: "other", 13: "pop", 14: "r&b", 15: "rap", 16: "reggae",
+          17: "rock", 18: "techno", 19: "industrial", 20: "alternative", 21: "ska", 22: "death metal", 24: "soundtrack",
+          26: "ambient", 32: "classical", 43: "punk", 52: "electronic", 79: "hard rock", 80: "folk"}
+
+
+def genre_family(text):
+    """Map free-form genre text (or several tags joined by commas) to a broad family, or ''."""
+    if not text:
+        return ""
+    t = text.lower()
+    m = re.fullmatch(r"\(?(\d+)\)?", t.strip())
+    if m:
+        t = _ID3V1.get(int(m.group(1)), "")
+    if t.strip() in ("", "other", "unknown", "misc", "genre"):
+        return ""
+    for fam, words in GENRE_FAMILIES:
+        for w in words:
+            if w in t:
+                return fam
+    return "other"
+
+
+def parse_year(s):
+    if not s:
+        return None
+    m = re.search(r"(1[89]\d\d|20\d\d)", str(s))
+    return int(m.group(1)) if m else None

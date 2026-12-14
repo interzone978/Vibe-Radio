@@ -1,0 +1,1227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vibe Radio admin</title>
+<style>
+  :root { --bg:#f6f6f4; --panel:#fff; --text:#1d1d1f; --muted:#6b6b70; --line:#e3e3e0; --accent:#c2410c; --ok:#15803d; --warn:#b45309; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 24px 20px 60px; }
+  h1 { font-size: 20px; margin: 0 0 16px; }
+  nav { display:flex; gap:4px; border-bottom:1px solid var(--line); margin-bottom:20px; }
+  nav button { background:none; border:0; padding:10px 14px; font:inherit; color:var(--muted); cursor:pointer; border-bottom:2px solid transparent; }
+  nav button.on { color:var(--text); border-bottom-color:var(--accent); font-weight:600; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px 18px; margin-bottom:16px; }
+  .card h2 { font-size:13px; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); margin:0 0 12px; }
+  .now-t { font-size:22px; font-weight:650; }
+  .now-a { font-size:17px; color:var(--accent); }
+  .muted { color:var(--muted); }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  button.b { background:#fff; border:1px solid var(--line); border-radius:7px; padding:7px 12px; font:inherit; cursor:pointer; }
+  button.b:hover { border-color:#bbb; }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  button.small { padding:3px 8px; font-size:13px; }
+  .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap:12px; }
+  .stat .v { font-size:22px; font-weight:650; font-variant-numeric: tabular-nums; }
+  .stat .k { color:var(--muted); font-size:13px; }
+  .bar { height:6px; background:#eee; border-radius:3px; overflow:hidden; margin-top:6px; }
+  .bar div { height:100%; background:var(--ok); }
+  table { width:100%; border-collapse:collapse; }
+  td, th { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { font-size:12px; color:var(--muted); font-weight:600; text-transform:uppercase; letter-spacing:.05em; }
+  input[type=text], input[type=number], input[type=password], textarea { width:100%; padding:7px 9px; border:1px solid var(--line); border-radius:7px; font:inherit; background:#fff; }
+  textarea { min-height:70px; font-family: ui-monospace, Consolas, monospace; font-size:13px; }
+  .setting { display:grid; grid-template-columns: 1fr 260px; gap:16px; padding:10px 0; border-bottom:1px solid var(--line); align-items:start; }
+  .setting:last-child { border-bottom:0; }
+  .setting .help { color:var(--muted); font-size:13px; margin-top:2px; }
+  .setting .restart { color:var(--warn); font-size:12px; }
+  .banner { padding:10px 14px; border-radius:8px; margin-bottom:16px; background:#fff7ed; border:1px solid #fed7aa; }
+  .tag { display:inline-block; font-size:12px; padding:1px 7px; border-radius:999px; background:#f1f1ef; color:var(--muted); margin-right:4px; }
+  .savebar { position:sticky; bottom:0; background:var(--bg); padding:12px 0; display:flex; gap:10px; align-items:center; }
+  .hidden, [hidden] { display:none !important; }
+  .tree { border:1px solid var(--line); border-radius:8px; max-height:460px; overflow:auto; padding:6px 0; background:#fff; }
+  .node > .line { display:flex; align-items:center; gap:6px; padding:3px 8px; }
+  .node > .line:hover { background:#fafaf8; }
+  .node .kids { margin-left:20px; }
+  .tog { width:20px; text-align:center; cursor:pointer; color:var(--muted); user-select:none; }
+  .fname { flex:1; cursor:pointer; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .st-in { color:var(--ok); font-weight:600; } .st-ex { color:#b91c1c; text-decoration:line-through; } .st-dim { color:var(--muted); }
+  .chips { display:flex; flex-direction:column; gap:6px; margin:6px 0 14px; }
+  .chip { display:flex; align-items:center; gap:8px; padding:6px 10px; border-radius:7px; background:#f1f5f0; font-family:ui-monospace,Consolas,monospace; font-size:13px; }
+  .chip.ex { background:#fdf1f1; }
+  .chip span { flex:1; overflow-wrap:anywhere; }
+  .help h3 { font-size:16px; margin:22px 0 6px; } .help h3:first-child { margin-top:0; }
+  .help p, .help li { max-width: 72ch; } .help code { background:#f1f1ef; padding:1px 5px; border-radius:4px; }
+  .help ol, .help ul { padding-left:22px; }
+  .setup { max-width: 760px; }
+  label { display:block; font-size:13px; color:var(--muted); }
+  label input, label select, select { display:block; width:100%; margin-top:4px; padding:7px 9px; border:1px solid var(--line); border-radius:7px; font:inherit; color:var(--text); background:#fff; }
+  #statDays { display:inline-block; width:auto; margin-left:8px; }
+  .hbar { display:grid; grid-template-columns: 180px 1fr 50px; gap:10px; align-items:center; margin:4px 0; font-size:14px; }
+  .hbar .track { background:#eee; border-radius:4px; height:12px; overflow:hidden; } .hbar .fill { background:var(--accent); height:100%; }
+  .hbar .lbl { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .new { background:#fde8df; color:var(--accent); }
+  .listen-strip { display:flex; gap:48px; align-items:flex-end; }
+  .listen-strip .big { font-size:40px; font-weight:700; line-height:1; font-variant-numeric:tabular-nums; color:var(--accent); }
+  .listen-strip .big.quiet { color:var(--text); font-size:28px; }
+  .listen-strip .k { color:var(--muted); font-size:13px; margin-top:4px; }
+  #lineup td { vertical-align:middle; }
+  #toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:#1d1d1f; color:#fff; padding:12px 16px;
+           border-radius:10px; box-shadow:0 6px 24px rgba(0,0,0,.25); display:flex; gap:14px; align-items:center; z-index:50; max-width:min(92vw,720px); }
+  #toast.err { background:#991b1b; }
+  #toast button { background:none; border:1px solid rgba(255,255,255,.5); color:#fff; border-radius:7px; padding:4px 10px; font:inherit; cursor:pointer; }
+  #busy { position:sticky; top:0; z-index:40; background:#fff7ed; border:1px solid #fed7aa; padding:10px 14px; border-radius:8px; margin-bottom:12px; }
+  tr.is-banned td { opacity:.5; } tr.is-banned td:last-child { opacity:1; }
+  .tag.ban { background:#fee2e2; color:#991b1b; font-weight:600; } .tag.boost { background:#fde8df; color:var(--accent); font-weight:600; }
+  .letters { display:flex; flex-wrap:wrap; gap:4px; margin:10px 0; } .letters button { min-width:30px; }
+  .letters button small { opacity:.65; font-size:11px; margin-left:3px; } .letters button:disabled { opacity:.35; cursor:default; }
+  .agrid { display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:2px 10px; max-height:340px; overflow:auto;
+           border:1px solid var(--line); border-radius:8px; padding:8px; margin-bottom:10px; }
+  .agrid button { text-align:left; background:none; border:0; padding:5px 6px; border-radius:6px; font:inherit; color:var(--text); cursor:pointer;
+                  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .agrid button:hover { background:var(--soft, #f3f4f6); } .agrid button.on { background:var(--accent); color:#fff; }
+  .agrid button.is-banned { opacity:.5; text-decoration:line-through; }
+  .tag.genre { background:#e0f2fe; color:#075985; cursor:help; }
+  .ban-h td { font-weight:600; padding-top:14px; }
+  dialog#genreDlg { border:1px solid var(--line); border-radius:12px; padding:18px; max-width:380px; }
+  dialog#genreDlg::backdrop { background:rgba(0,0,0,.25); }
+  .letters button.on { background:var(--accent); color:#fff; border-color:var(--accent); }
+  .acc-row { border-bottom:1px solid var(--line); } .acc-head { display:flex; align-items:center; gap:10px; padding:8px 4px; }
+  .acc-head .nm { flex:1; cursor:pointer; } .acc-kids { padding:0 0 8px 22px; }
+  .acc-head .tg { width:18px; color:var(--muted); cursor:pointer; user-select:none; }
+  #browse table td:last-child { text-align:right; }
+  .acc-head select, #results select, #lineup select, #browse table select { display:inline-block; width:auto; min-width:190px; margin-top:0; flex:0 0 auto; }
+  .setup h2 { font-size:20px; text-transform:none; letter-spacing:0; color:var(--text); }
+  @media (max-width: 640px) { .setting { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1 id="h">Vibe Radio admin</h1>
+  <div id="busy" class="hidden">The station isn't answering right now: it may be busy or restarting. Retrying automatically…</div>
+  <div id="toast" class="hidden"><span id="toastMsg"></span><button id="toastUndo" class="hidden">Undo</button><button onclick="hideToast()">✕</button></div>
+  <div id="restartBanner" class="banner hidden">Some changes need a restart to take effect. <button class="b small" onclick="restart()">Restart station now</button></div>
+  <section id="setup" class="setup hidden">
+    <div class="card">
+      <h2>Welcome! First, choose your music folders</h2>
+      <p>Nothing is scanned until you click <b>Start scanning</b>. Open a drive below and click <b>Include</b> on each folder that holds music.
+      Subfolders are included automatically. If a folder you've included has a subfolder you don't want on the radio (audiobooks, comedy, a holiday folder), open it and click <b>Exclude</b> on that subfolder.</p>
+      <div class="folderUI"></div>
+      <div class="row" style="margin-top:14px">
+        <button class="b primary" onclick="finishSetup()">Start scanning</button>
+        <span id="setupMsg" class="muted"></span>
+      </div>
+      <p class="muted" style="font-size:13px;margin-top:14px">You can change folders any time later on the <b>Music folders</b> tab. Directions for everything are on the <b>Help</b> tab.</p>
+    </div>
+  </section>
+
+  <div id="main" class="hidden">
+  <nav>
+    <button data-tab="status" class="on">Status</button>
+    <button data-tab="folders">Music folders</button>
+    <button data-tab="library">Library &amp; boosts</button>
+    <button data-tab="shows">Shows</button>
+    <button data-tab="stats">Stats</button>
+    <button data-tab="settings">Settings</button>
+    <button data-tab="help">Help</button>
+  </nav>
+  <section id="tab-status">
+    <div class="card listen-strip">
+      <div><div class="big" id="lisNow">0</div><div class="k">listening now</div></div>
+      <div><div class="big quiet" id="lisPeak">0</div><div class="k">peak today</div></div>
+    </div>
+    <div class="card">
+      <h2>On air</h2>
+      <div id="now" class="muted">Nothing playing yet.</div>
+      <div class="row" style="margin-top:12px">
+        <button class="b primary" onclick="post('/api/skip').then(()=>setTimeout(load,2500))">Skip</button>
+        <button class="b" onclick="banCurrent('track')">Never play this song</button>
+        <button class="b" onclick="banCurrent('artist')">Never play this artist</button>
+        <button class="b" onclick="banCurrent('album')">Never play this album</button>
+        <button class="b" onclick="boostCurrent('artist')">Boost this artist</button>
+        <button class="b" onclick="boostCurrent('album')">Boost this album</button>
+      </div>
+      <div id="extras" class="muted" style="margin-top:6px"></div>
+    </div>
+    <div class="card"><h2>Coming up</h2>
+      <p class="muted" style="font-size:13px;margin-top:-4px">The next songs, each chosen to segue from the one before. Skipping one re-chooses the songs after it so the segues still fit.</p>
+      <table><tbody id="lineup"></tbody></table><span id="lineupMsg" class="muted"></span></div>
+    <div class="card hidden" id="reqCard"><h2>Listener requests</h2><table><tbody id="reqList"></tbody></table><div id="reqPlayed" class="muted" style="font-size:13px;margin-top:6px"></div></div>
+    <div class="card"><h2>Library</h2><div class="grid" id="stats"></div></div>
+    <div class="card">
+      <h2>Background jobs</h2>
+      <div id="jobs"></div>
+      <div class="row" style="margin-top:12px">
+        <button class="b" onclick="post('/api/rescan').then(load)">Rescan library now</button>
+        <button class="b" onclick="post('/api/reanalyze').then(load)">Retry failed analyses</button>
+        <button class="b" onclick="if(confirm('Look up popularity for every artist again?'))post('/api/refresh_popularity').then(load)">Refresh all popularity</button>
+        <button class="b" onclick="post('/api/backup_now').then(()=>setTimeout(load,3000))">Back up now</button>
+        <button class="b" onclick="restart()">Restart station</button>
+      </div>
+    </div>
+    <div class="card"><h2>Recently played</h2><table><tbody id="recent"></tbody></table></div>
+  </section>
+
+  <section id="tab-folders" class="hidden">
+    <div class="card">
+      <h2>Music folders</h2>
+      <p class="muted">Click <b>Include</b> on folders to play from, or <b>Exclude</b> on subfolders to skip. Then click <b>Save folders</b>; a rescan starts automatically.
+      Songs in removed or excluded folders stop playing after the rescan. Their analysis is kept in case you add them back.</p>
+      <div class="folderUI"></div>
+      <div class="row" style="margin-top:14px"><button class="b primary" onclick="saveFolders()">Save folders</button>
+        <button class="b" onclick="rescan('', false)">Rescan everything now</button><span id="foldersMsg" class="muted"></span></div>
+      <p class="muted" style="font-size:13px;margin-top:12px"><b>Rescan</b> on a folder checks just that folder for new, changed or removed files, which is quick after adding an album.
+      <b>Re-read tags</b> also reads every file's tags again, even ones that look unchanged. Use it after fixing tags in a tag editor that doesn't change the file's date.</p>
+    </div>
+  </section>
+
+  <section id="tab-library" class="hidden">
+    <div class="card">
+      <h2>Search your library</h2>
+      <div class="row"><input id="q" type="text" placeholder="Artist, song or album" style="flex:1" onkeydown="if(event.key==='Enter')search()">
+        <button class="b primary" onclick="search()">Search</button>
+        <button class="b" onclick="search(true)">Show banned</button></div>
+      <p class="muted" style="font-size:13px">"Play next" puts a song at the front of the line. It plays after the song that's already lined up. Banned songs don't show up in search: use "Show banned".</p>
+      <table><thead><tr><th>#</th><th>Song</th><th>Artist</th><th>Album</th><th></th></tr></thead><tbody id="results"></tbody></table>
+    </div>
+    <div class="card"><h2>Browse your library</h2>
+      <p class="muted" style="font-size:13px;margin-top:-4px">Pick a letter (or type a name, or choose a genre), then click an artist to see their albums and tracks. "The" is ignored, so The Cramps are under C.</p>
+      <div class="row"><input id="bq" type="text" placeholder="Filter artists by name" style="flex:1" oninput="clearTimeout(window._bt);window._bt=setTimeout(()=>browseArtists(),350)">
+        <select id="bgenre" style="width:auto;margin-top:0" onchange="loadLetters();browseArtists()"><option value="">All genres</option></select></div>
+      <div class="letters" id="letters"></div>
+      <div id="browse"></div>
+      <div id="artistPanel"></div>
+    </div>
+    <div class="card"><h2>Boost list</h2><p class="muted" style="font-size:13px">Boosted artists and albums come up more often (×2 = about twice as often). Cooldowns still apply.</p><div id="boostList"></div></div>
+    <div class="card"><h2>Connected tracks</h2>
+      <p class="muted" style="font-size:13px">Connected tracks always play back to back with no gap (for example a medley, or a song that runs straight into the next one). Only pairs you've made or approved are ever used. To connect two songs yourself, find the first one in the library browser or search above and choose "Connect to next track". Or let the station look for candidates and approve the real ones.</p>
+      <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:8px">
+        <button class="b small" id="pv-connected" onclick="PAIRVIEW='connected';loadPairs()">Connected</button>
+        <button class="b small" id="pv-suggested" onclick="PAIRVIEW='suggested';loadPairs()">Suggested</button>
+        <button class="b small" id="pv-off" onclick="PAIRVIEW='off';loadPairs()">Turned off / rejected</button>
+        <span style="flex:1"></span>
+        <button class="b small" onclick="findPairs()">Look for suggestions</button>
+      </div>
+      <div id="pairJob" class="muted" style="font-size:13px;margin-bottom:6px"></div>
+      <div id="pairBulk" style="margin-bottom:6px"></div>
+      <table><tbody id="pairList"></tbody></table></div>
+  </section>
+
+  <section id="tab-shows" class="hidden">
+    <div class="card"><h2>Scheduled shows</h2>
+      <p class="muted" style="font-size:13px">During a show, most songs (the share you set) come from the show's genre, decade, artist or folder. The show's name appears on the public page.
+      Cooldowns still apply, so a narrow show (one artist) will mix in other music once that artist's songs need a break.</p>
+      <table><thead><tr><th>Name</th><th>When</th><th>Plays</th><th>Share</th><th></th></tr></thead><tbody id="showList"></tbody></table>
+    </div>
+    <div class="card"><h2 id="showFormTitle">Add a show</h2>
+      <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">
+        <label>Name<input id="sh-name" type="text" placeholder="Blues Hour"></label>
+        <label>Starts<input id="sh-start" type="time" value="20:00"></label>
+        <label>Ends<input id="sh-end" type="time" value="21:00"></label>
+        <label>Plays from<select id="sh-kind" onchange="showKindChanged()"><option value="genre">a genre</option><option value="decade">a decade</option><option value="artist">an artist</option><option value="folder">a folder</option></select></label>
+        <label id="sh-value-wrap">Which<input id="sh-value" type="text"></label>
+        <label>Share of songs (0–1)<input id="sh-share" type="number" min="0" max="1" step="0.05" value="0.8"></label>
+      </div>
+      <div class="row" id="sh-days" style="margin:12px 0"></div>
+      <div class="row"><button class="b primary" onclick="saveShow()">Save show</button><button class="b" onclick="resetShowForm()">Clear</button><span id="showMsg" class="muted"></span></div>
+    </div>
+  </section>
+
+  <section id="tab-stats" class="hidden">
+    <div class="row" style="margin-bottom:12px">Period:
+      <select id="statDays" onchange="loadStats()"><option value="1">24 hours</option><option value="7" selected>7 days</option><option value="30">30 days</option><option value="365">1 year</option></select></div>
+    <div id="statsBody"></div>
+  </section>
+
+  <section id="tab-settings" class="hidden">
+    <div id="settingsForm"></div>
+    <div class="savebar"><button class="b primary" onclick="saveSettings()">Save settings</button><span id="saveMsg" class="muted"></span></div>
+  </section>
+
+  <section id="tab-help" class="hidden"><div class="card help" id="helpBody"></div></section>
+  </div>
+</div>
+
+<script>
+let PW = sessionStorage.getItem("pw") || "";
+let current = null;
+
+async function api(path, opts = {}) {
+  opts.headers = Object.assign({ "X-Admin-Password": PW }, opts.headers || {});
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 15000);
+  let r;
+  try {
+    r = await fetch(path, Object.assign({}, opts, { signal: ctl.signal }));
+  } catch (e) {
+    document.getElementById("busy").classList.remove("hidden");
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+  document.getElementById("busy").classList.add("hidden");
+  if (r.status === 401) {
+    PW = prompt("Admin password") || "";
+    sessionStorage.setItem("pw", PW);
+    return api(path, opts);
+  }
+  if (!r.ok) throw new Error("The station answered with an error (" + r.status + ").");
+  return r.json();
+}
+function hideToast() { document.getElementById("toast").classList.add("hidden"); }
+function toast(msg, undo, isError) {
+  const t = document.getElementById("toast"), u = document.getElementById("toastUndo");
+  document.getElementById("toastMsg").textContent = msg;
+  t.classList.toggle("err", !!isError);
+  u.classList.toggle("hidden", !undo);
+  u.onclick = async () => { hideToast(); await undo(); };
+  t.classList.remove("hidden");
+  clearTimeout(window._toastT);
+  window._toastT = setTimeout(hideToast, undo ? 12000 : 6000);
+}
+// Run an action, show what happened (or the error), offer Undo, then refresh what's on screen.
+async function act(promise, undoFn) {
+  try {
+    const r = await promise;
+    if (r && r.ok === false) { toast(r.message || "That didn't work.", null, true); return r; }
+    toast((r && r.message) || "Done.", undoFn);
+    refreshViews();
+    return r;
+  } catch (e) {
+    toast("Couldn't reach the station: " + e.message, null, true);
+  }
+}
+function refreshViews() {
+  load();
+  if (!document.getElementById("tab-library").classList.contains("hidden")) {
+    if (LAST_SEARCH) search(LAST_SEARCH.banned, true);
+    loadBoosts(); refreshBrowse(); loadPairs();
+  }
+}
+const post = (path, body) => api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const n = (x) => Number(x || 0).toLocaleString();
+const ago = (t) => { const m = Math.round((Date.now() / 1000 - t) / 60); return m < 1 ? "just now" : m < 60 ? m + " min ago" : Math.floor(m / 60) + " hr " + (m % 60) + " min ago"; };
+
+document.querySelectorAll("nav button").forEach((b) => b.onclick = () => {
+  document.querySelectorAll("nav button").forEach((x) => x.classList.toggle("on", x === b));
+  ["status", "folders", "library", "shows", "stats", "settings", "help"].forEach((t) => document.getElementById("tab-" + t).classList.toggle("hidden", t !== b.dataset.tab));
+  if (b.dataset.tab === "library") { loadBoosts(); loadPairs(); initBrowse(); }
+  if (b.dataset.tab === "shows") loadShows();
+  if (b.dataset.tab === "stats") loadStats();
+  if (b.dataset.tab === "settings") loadSettings();
+  if (b.dataset.tab === "folders") initFolders();
+  if (b.dataset.tab === "help") renderHelp();
+});
+
+function stat(label, value, pct) {
+  return `<div class="stat"><div class="v">${value}</div><div class="k">${label}</div>${pct != null ? `<div class="bar"><div style="width:${Math.min(100, pct)}%"></div></div>` : ""}</div>`;
+}
+
+let STATUS = null;
+async function load() {
+  const s = await api("/api/status");
+  STATUS = s;
+  document.getElementById("setup").classList.toggle("hidden", s.setup_complete);
+  document.getElementById("main").classList.toggle("hidden", !s.setup_complete);
+  if (!s.setup_complete) { if (!FOLD) initFolders(); return; }
+  current = s.now;
+  document.getElementById("restartBanner").classList.toggle("hidden", !s.restart_needed);
+  const now = document.getElementById("now");
+  if (s.now) {
+    now.className = "";
+    const pop = s.now.popularity == null ? "unknown" : Math.round(s.now.popularity * 100) + "/100";
+    now.innerHTML = `<div class="now-t">${esc(s.now.title)}</div><div class="now-a">${esc(s.now.artist)}</div>
+      <div class="muted">${esc([s.now.album, s.now.year].filter(Boolean).join(" · "))}</div>
+      <div style="margin-top:6px"><span class="tag">${esc(s.now.genre_family || s.now.afam || "genre unknown")}</span>
+      <span class="tag">popularity ${pop}</span><span class="tag">starts: ${esc(s.now.start_type || "?")}</span>
+      <span class="tag">ends: ${esc(s.now.end_type || "?")}</span>
+      ${s.now.is_new ? '<span class="tag new">new release</span>' : ""}
+      ${s.now.likes ? `<span class="tag">♥ ${s.now.likes}</span>` : ""}
+      ${s.now.artist_boost != 1 ? `<span class="tag">artist boost ×${s.now.artist_boost}</span>` : ""}
+      ${s.now.album_boost != 1 ? `<span class="tag">album boost ×${s.now.album_boost}</span>` : ""}
+      ${s.now.reason ? `<span class="tag">why: ${esc(s.now.reason)}</span>` : ""}</div>`;
+  } else if (!s.on_air) {
+    now.className = "muted";
+    const SL = s.songlist || {};
+    now.innerHTML = SL.loading
+      ? `<b>Starting up:</b> loading your song list (${Math.round(Date.now() / 1000 - SL.loading_since)} s so far)… music starts as soon as it's ready.`
+      : "Starting up: music begins in a moment…";
+  }
+  document.getElementById("lisNow").textContent = n(s.listeners);
+  document.getElementById("lisPeak").textContent = n(s.peak_today);
+  renderLineup(s.lineup || []);
+  const ex = [];
+  if (s.show) ex.push(`<b>Show on now:</b> ${esc(s.show)}`);
+  if (s.mood) ex.push(`<b>Mood:</b> ${esc(s.mood)} hours`);
+  if (s.holiday_season) ex.push("<b>Holiday season:</b> holiday music is in the mix");
+  if (s.private_link) ex.push(`<b>Private link:</b> <code>${esc(s.private_link)}</code> (replace YOUR-ADDRESS with your public IP or DDNS name)`);
+  document.getElementById("extras").innerHTML = ex.join("<br>");
+  loadRequests(s);
+  const L = s.library;
+  const pct = L.tracks ? (L.analyzed / L.tracks) * 100 : 0;
+  document.getElementById("stats").innerHTML =
+    stat("tracks", n(L.tracks)) + stat("artists", n(L.artists)) +
+    stat(`analyzed (${pct.toFixed(1)}%)`, n(L.analyzed), pct) +
+    stat("artists checked for popularity", n(L.artists_checked), L.artists ? (L.artists_checked / L.artists) * 100 : 0) +
+    stat("artists with popularity data", n(L.with_popularity)) +
+    stat("failed to analyze", n(L.failed)) + stat("banned songs / artists / albums", n(L.banned_tracks) + " / " + n(L.banned_artists) + " / " + n(L.banned_albums)) +
+    stat("connected track pairs", n(L.connected_pairs) + (L.suggested_pairs ? ` <span class="muted" style="font-size:13px">(${n(L.suggested_pairs)} suggested)</span>` : ""));
+  const A = s.analysis, P = s.popularity, S = s.scan;
+  let eta = "";
+  if (A.running && A.rate_per_min > 0) { const h = A.pending / A.rate_per_min / 60; eta = ` (about ${h < 1 ? Math.round(h * 60) + " min" : h.toFixed(1) + " hours"} left)`; }
+  document.getElementById("jobs").innerHTML = `
+    <div><b>Firewall:</b> ${esc(s.firewall)}</div>
+    <div><b>Song list:</b> ${s.songlist && s.songlist.loading ? "rebuilding in the background…" : s.songlist && s.songlist.loaded ? "up to date as of " + ago(s.songlist.loaded) + (s.songlist.build_seconds ? ` <span class="muted">(last build ${s.songlist.build_seconds} s, of which ${s.songlist.read_seconds ?? "?"} s reading the database)</span>` : "") : "loading…"}</div>
+    <div><b>Library scan:</b> ${S.running ? "running" + (S.folder ? " (" + esc(S.folder) + (S.reread ? ", re-reading tags" : "") + ")" : "") + (S.progress ? ` — ${n(S.progress.files_seen)} files checked` : "") : "idle" + (S.last ? ", last finished " + ago(S.last) : "")}
+      ${S.last_result && S.last_result.added != null ? `<span class="muted"> (last: +${n(S.last_result.added)} new, ${n(S.last_result.updated)} changed, ${n(S.last_result.missing)} gone)</span>` : ""}</div>
+    <div><b>Audio analysis:</b> ${A.running ? `running — ${n(A.pending)} to go, ${A.rate_per_min}/min${eta}` : "idle"}</div>
+    <div><b>Backups:</b> ${s.backup.running ? "running…" : s.backup.last ? "last " + ago(s.backup.last) + " (" + esc(s.backup.last_file) + ")" : "none yet"}${s.backup.last_error ? ` <span class="muted">(problem: ${esc(s.backup.last_error)})</span>` : ""}</div>
+    ${s.pairs_job && s.pairs_job.running ? `<div><b>Connected-track finder:</b> running — ${n(s.pairs_job.done)} of ${n(s.pairs_job.total)} joins checked, ${n(s.pairs_job.found)} suggestion(s)</div>` : ""}
+    <div><b>Popularity lookups:</b> ${P.dz ? `Deezer ${P.dz.running ? `— ${n(P.dz.pending)} artists to go` : "done"} · MusicBrainz ${P.mb.running ? `— ${n(P.mb.pending)} artists to go` : "done"}` : (P.running ? `running — ${n(P.artists_pending)} artists to go` : "idle")}${P.last_error ? ` <span class="muted">(last problem: ${esc(P.last_error)})</span>` : ""}</div>
+    <div class="muted" style="margin-top:6px">Up for ${Math.floor(s.uptime / 3600)} h ${Math.floor((s.uptime % 3600) / 60)} min</div>`;
+  document.getElementById("recent").innerHTML = s.recent.map((t) =>
+    `<tr><td>${esc(t.title)}</td><td>${esc(t.artist)}</td><td class="muted">${esc(t.album || "")}</td><td class="muted">${ago(t.started)}</td></tr>`).join("");
+}
+
+async function banCurrent(what) {
+  if (!current) return;
+  const c = current;
+  const label = what === "track" ? `"${c.title}"` : what === "artist" ? c.artist : `the album "${c.album || "?"}"`;
+  if (!confirm(`Never play ${label} again? (You can undo this.)`)) return;
+  if (what === "track") await act(post("/api/ban_track", { id: c.id, banned: true }), () => act(post("/api/ban_track", { id: c.id, banned: false })));
+  else if (what === "artist") await act(post("/api/ban_artist", { artist_key: c.artist_key, banned: true }), () => act(post("/api/ban_artist", { artist_key: c.artist_key, banned: false })));
+  else await act(post("/api/ban_album", { album_key: c.album_key, banned: true }), () => act(post("/api/ban_album", { album_key: c.album_key, banned: false })));
+  await post("/api/skip");
+  setTimeout(load, 2500);
+}
+
+const ROWS = {};
+let LAST_SEARCH = null;
+function badges(r) {
+  return {
+    song: (r.banned ? ' <span class="tag ban">banned</span>' : "") + (r.pair_enabled ? ' <span class="tag">→ connected to next</span>' : ""),
+    artist: (r.artist_banned ? ' <span class="tag ban">artist banned</span>' : "") + (r.artist_boost != 1 ? ` <span class="tag boost">×${r.artist_boost}</span>` : ""),
+    album: (r.album_banned ? ' <span class="tag ban">album banned</span>' : "") + (r.album_boost != 1 ? ` <span class="tag boost">×${r.album_boost}</span>` : ""),
+  };
+}
+function trackRow(r, showArtistAlbum) {
+  ROWS[r.id] = r;
+  const b = badges(r), off = r.banned || r.artist_banned || r.album_banned;
+  return `<tr class="${off ? "is-banned" : ""}">
+    <td class="muted">${r.track_no ?? ""}</td>
+    <td>${esc(r.title)}${b.song}</td>
+    ${showArtistAlbum ? `<td>${esc(r.artist)}${b.artist}</td><td class="muted">${esc(r.album || "")}${r.year ? " (" + r.year + ")" : ""}${b.album}</td>` : ""}
+    <td style="white-space:nowrap"><select onchange="trackAction(this, ${r.id})">
+      <option value="">Actions…</option>
+      <option value="queue">Play next</option>
+      <option value="${r.banned ? "unban" : "ban"}">${r.banned ? "Unban song" : "Never play this song"}</option>
+      <option value="${r.artist_banned ? "unbanartist" : "banartist"}">${r.artist_banned ? "Unban artist" : "Never play this artist"}</option>
+      <option value="${r.album_banned ? "unbanalbum" : "banalbum"}">${r.album_banned ? "Unban album" : "Never play this album"}</option>
+      <option value="boostartist">Boost artist…</option>
+      <option value="boostalbum">Boost album…</option>
+      <option value="${r.pair_enabled ? "unpair" : "pair"}">${r.pair_enabled ? "Disconnect from next track" : "Connect to next track"}</option>
+    </select></td></tr>`;
+}
+async function showBanned(quiet) {
+  const tb = document.getElementById("results");
+  let d;
+  try { d = await api("/api/banned"); } catch (e) { if (!quiet) toast("Couldn't reach the station: " + e.message, null, true); return; }
+  const head = (t, k) => `<tr class="ban-h"><td colspan="5">${t} <span class="muted">(${n(k)})</span></td></tr>`;
+  let h = "";
+  h += head("Banned artists", d.artists.length) + (d.artists.map((a) => `<tr><td></td><td colspan="2"><b>${esc(a.name)}</b> <span class="muted">· ${n(a.tracks)} songs</span></td><td></td>
+      <td><button class="b small" onclick='act(post("/api/ban_artist",{artist_key:${esc(JSON.stringify(a.artist_key))},banned:false}),()=>act(post("/api/ban_artist",{artist_key:${esc(JSON.stringify(a.artist_key))},banned:true})))'>Unban</button></td></tr>`).join("")
+      || `<tr><td></td><td colspan="4" class="muted">None.</td></tr>`);
+  h += head("Banned albums", d.albums.length) + (d.albums.map((b) => `<tr><td></td><td colspan="2"><b>${esc(b.label || b.album_key)}</b> <span class="muted">· ${n(b.tracks)} songs</span></td><td></td>
+      <td><button class="b small" onclick='act(post("/api/ban_album",{album_key:${esc(JSON.stringify(b.album_key))},banned:false}),()=>act(post("/api/ban_album",{album_key:${esc(JSON.stringify(b.album_key))},label:${esc(JSON.stringify(b.label || ""))},banned:true})))'>Unban</button></td></tr>`).join("")
+      || `<tr><td></td><td colspan="4" class="muted">None.</td></tr>`);
+  h += head("Banned songs", d.songs.length) + (d.songs.map((r) => trackRow(r, true)).join("") || `<tr><td></td><td colspan="4" class="muted">None.</td></tr>`);
+  tb.innerHTML = h;
+}
+async function search(banned, quiet) {
+  LAST_SEARCH = { banned: !!banned };
+  if (banned) return showBanned(quiet);
+  const q = document.getElementById("q").value;
+  const tb = document.getElementById("results");
+  let rows;
+  try { rows = await api("/api/search?" + new URLSearchParams({ q, banned: banned ? "1" : "0" })); }
+  catch (e) { if (!quiet) toast("Couldn't reach the station: " + e.message, null, true); return; }
+  if (!rows.length) { tb.innerHTML = `<tr><td colspan="5" class="muted">${banned ? "Nothing is banned." : q.trim().length < 2 ? "Type at least 2 letters." : "No matches."}</td></tr>`; return; }
+  tb.innerHTML = rows.map((r) => trackRow(r, true)).join("");
+}
+function askBoost(what) {
+  const v = prompt(`Boost ${what}: how many times as often? (1 = normal, 2 = twice as often, up to 10)`, "2");
+  return v === null ? null : (parseFloat(v) || 1);
+}
+async function trackAction(sel, id) {
+  const a = sel.value; sel.value = "";
+  const r = ROWS[id];
+  if (!a || !r) return;
+  const albumLabel = (r.album || "") + " — " + r.artist;
+  const T = (banned) => post("/api/ban_track", { id, banned });
+  const A = (banned) => post("/api/ban_artist", { artist_key: r.artist_key, banned });
+  const L = (banned) => post("/api/ban_album", { album_key: r.album_key, label: albumLabel, banned });
+  if (a === "queue") return act(post("/api/queue", { id }));
+  if (a === "ban") { if (!confirm(`Never play "${r.title}" again?`)) return; return act(T(true), () => act(T(false))); }
+  if (a === "unban") return act(T(false), () => act(T(true)));
+  if (a === "banartist") { if (!confirm(`Never play ${r.artist} again?`)) return; return act(A(true), () => act(A(false))); }
+  if (a === "unbanartist") return act(A(false), () => act(A(true)));
+  if (a === "banalbum") { if (!confirm(`Never play the album "${r.album}" again?`)) return; return act(L(true), () => act(L(false))); }
+  if (a === "unbanalbum") return act(L(false), () => act(L(true)));
+  if (a === "boostartist" || a === "boostalbum") {
+    const isA = a === "boostartist", old = isA ? r.artist_boost : r.album_boost;
+    const v = askBoost(isA ? r.artist : `the album "${r.album}"`);
+    if (v === null) return;
+    const B = (x) => post("/api/boost", isA ? { kind: "artist", key: r.artist_key, boost: x } : { kind: "album", key: r.album_key, label: albumLabel, boost: x });
+    return act(B(v), () => act(B(old || 1)));
+  }
+  if (a === "pair" || a === "unpair") {
+    const P = (en) => post("/api/pair", { first_id: id, enabled: en });
+    return act(P(a === "pair"), () => act(P(a !== "pair")));
+  }
+}
+
+/* ---------------- Library browser ---------------- */
+let BROWSE = { letter: null, open: {}, artist: null, genres: [] };
+function initBrowse() { loadLetters(); }
+async function loadLetters() {
+  let d;
+  try { d = await api("/api/browse/letters?" + new URLSearchParams({ genre: document.getElementById("bgenre").value })); } catch (e) { return; }
+  const G = document.getElementById("bgenre");
+  if (G.options.length <= 1) {
+    BROWSE.genres = d.genres;
+    G.innerHTML = `<option value="">All genres</option>` + d.genres.map((g) => `<option value="${esc(g)}">${esc(g)}</option>`).join("") +
+      `<option value="none">No genre yet</option>`;
+  }
+  document.getElementById("letters").innerHTML = [..."abcdefghijklmnopqrstuvwxyz", "#"].map((c) => {
+    const k = d.letters[c] || 0;
+    return `<button class="b small${c === BROWSE.letter ? " on" : ""}" data-l="${c}" ${k ? "" : "disabled"} onclick="pickLetter('${c}')">${c.toUpperCase()}<small>${k || ""}</small></button>`;
+  }).join("");
+}
+function pickLetter(c) {
+  BROWSE.letter = BROWSE.letter === c ? null : c;            // click the open letter again to close it
+  document.getElementById("bq").value = "";
+  document.querySelectorAll("#letters button").forEach((b) => b.classList.toggle("on", b.dataset.l === BROWSE.letter));
+  browseArtists();
+}
+function refreshBrowse() { if (document.getElementById("letters").children.length) { loadLetters(); browseArtists(true); } }
+function genreTag(x) {
+  if (!x.genre) return `<span class="tag" title="${esc(x.tags || "")}">no genre</span>`;
+  return `<span class="tag genre" title="${esc(x.source + (x.tags ? " — " + x.tags : ""))}">${esc(x.genre)}${x.source === "set by you" ? " ✎" : ""}</span>`;
+}
+async function browseArtists(keep) {
+  const q = document.getElementById("bq").value.trim(), genre = document.getElementById("bgenre").value;
+  const box = document.getElementById("browse");
+  if (q) document.querySelectorAll("#letters button").forEach((b) => b.classList.remove("on"));
+  const letter = q ? "" : BROWSE.letter || "";
+  if (!q && !letter && !genre) { box.innerHTML = ""; if (!keep) document.getElementById("artistPanel").innerHTML = ""; return; }
+  let d;
+  try { d = await api("/api/browse/artists?" + new URLSearchParams({ q, letter, genre })); } catch (e) { return; }
+  if (!d.artists.length) { box.innerHTML = `<p class="muted">No artists here.</p>`; return; }
+  box.innerHTML = `<div class="agrid">` + d.artists.map((a) => {
+    ROWS["a:" + a.artist_key] = a;
+    return `<button class="${a.artist_key === BROWSE.artist ? "on " : ""}${a.banned ? "is-banned" : ""}" data-k="${esc(a.artist_key)}" onclick="showArtist(this.dataset.k)"
+      title="${esc(a.name)} · ${n(a.albums)} album${a.albums == 1 ? "" : "s"}, ${n(a.tracks)} tracks${a.genre ? " · " + a.genre : ""}">${esc(a.name)}</button>`;
+  }).join("") + `</div>` + (d.more ? `<p class="muted">Showing the first 1,500: type a name or pick a letter to narrow it down.</p>` : "");
+  if (keep && BROWSE.artist) showArtist(BROWSE.artist, true);
+}
+async function showArtist(key, keep) {
+  if (!keep) BROWSE.open = {};
+  BROWSE.artist = key;
+  document.querySelectorAll(".agrid button").forEach((b) => b.classList.toggle("on", b.dataset.k === key));
+  let a = ROWS["a:" + key];
+  const P = document.getElementById("artistPanel");
+  if (!a) { P.innerHTML = ""; return; }
+  P.innerHTML = `<div class="acc-row" data-artist="${esc(key)}">
+    <div class="acc-head ${a.banned ? "is-banned" : ""}"><span class="tg">▾</span>
+      <span class="nm"><b>${esc(a.name)}</b> <span class="muted">· ${n(a.albums)} album${a.albums == 1 ? "" : "s"}, ${n(a.tracks)} tracks</span>
+        ${genreTag(a)}${a.banned ? '<span class="tag ban">banned</span>' : ""}${a.boost != 1 ? `<span class="tag boost">×${a.boost}</span>` : ""}</span>
+      <select onchange="artistAction(this)"><option value="">Actions…</option>
+        <option value="${a.banned ? "unban" : "ban"}">${a.banned ? "Unban artist" : "Never play this artist"}</option>
+        <option value="boost">Boost artist…</option>
+        <option value="genre">Set genre…</option></select></div>
+    <div class="acc-kids"></div></div>`;
+  openArtist(P.querySelector(".acc-row"));
+}
+function toggleArtist(el) { /* the artist panel is always open */ }
+async function openArtist(row) {
+  const key = row.dataset.artist, kids = row.querySelector(".acc-kids");
+  BROWSE.open[key] = BROWSE.open[key] || {};
+  const d = await api("/api/browse/albums?" + new URLSearchParams({ artist_key: key }));
+  kids.innerHTML = d.albums.map((al) => {
+    ROWS["l:" + al.album_key] = Object.assign({ artist_key: key }, al);
+    return `<div class="acc-row" data-album="${esc(al.album_key)}">
+      <div class="acc-head ${al.banned ? "is-banned" : ""}"><span class="tg" onclick="toggleAlbum(this)">▸</span>
+        <span class="nm" onclick="toggleAlbum(this)">${esc(al.album || "(no album)")} <span class="muted">${al.year ? "· " + al.year : ""} · ${n(al.tracks)} track${al.tracks == 1 ? "" : "s"}</span>
+          ${al.source === "set by you" ? genreTag(al) : ""}${al.banned ? '<span class="tag ban">album banned</span>' : ""}${al.boost != 1 ? `<span class="tag boost">×${al.boost}</span>` : ""}</span>
+        <select onchange="albumAction(this)"><option value="">Actions…</option>
+          <option value="${al.banned ? "unban" : "ban"}">${al.banned ? "Unban album" : "Never play this album"}</option>
+          <option value="boost">Boost album…</option>
+          <option value="genre">Set genre…</option>
+          <option value="queue">Play next (first track)</option></select></div>
+      <div class="acc-kids hidden"></div></div>`;
+  }).join("");
+  for (const ak of Object.keys(BROWSE.open[key] || {})) {
+    const r = [...kids.querySelectorAll(".acc-row")].find((x) => x.dataset.album === ak);
+    if (r) openAlbum(r);
+  }
+}
+function toggleAlbum(el) {
+  const row = el.closest(".acc-row"), kids = row.querySelector(".acc-kids");
+  const ak = row.closest(".acc-row[data-artist]").dataset.artist;
+  if (kids.classList.contains("hidden")) openAlbum(row);
+  else { kids.classList.add("hidden"); row.querySelector(".tg").textContent = "▸"; delete (BROWSE.open[ak] || {})[row.dataset.album]; }
+}
+async function openAlbum(row) {
+  const ak = row.closest(".acc-row[data-artist]").dataset.artist, lk = row.dataset.album, kids = row.querySelector(".acc-kids");
+  (BROWSE.open[ak] = BROWSE.open[ak] || {})[lk] = true;
+  kids.classList.remove("hidden"); row.querySelector(".tg").textContent = "▾";
+  const d = await api("/api/browse/tracks?" + new URLSearchParams({ artist_key: ak, album_key: lk }));
+  kids.innerHTML = `<table><tbody>${d.tracks.map((t) => trackRow(t, false)).join("")}</tbody></table>`;
+}
+function pickGenre(title, info, current) {
+  return new Promise((resolve) => {
+    const D = document.getElementById("genreDlg"), S = document.getElementById("gdSel");
+    document.getElementById("gdTitle").textContent = title;
+    document.getElementById("gdInfo").textContent = info;
+    S.innerHTML = `<option value="">Use automatic (file tags / MusicBrainz)</option>` +
+      BROWSE.genres.map((g) => `<option value="${esc(g)}" ${g === current ? "selected" : ""}>${esc(g)}</option>`).join("");
+    D.onclose = () => resolve(D.returnValue === "ok" ? S.value : null);
+    D.returnValue = ""; D.showModal();
+  });
+}
+async function artistAction(sel) {
+  const a = sel.value; sel.value = "";
+  const r = ROWS["a:" + sel.closest(".acc-row").dataset.artist];
+  if (!a || !r) return;
+  const A = (banned) => post("/api/ban_artist", { artist_key: r.artist_key, banned });
+  if (a === "ban") { if (!confirm(`Never play ${r.name} again?`)) return; return act(A(true), () => act(A(false))); }
+  if (a === "unban") return act(A(false), () => act(A(true)));
+  if (a === "genre") {
+    const cur = r.source === "set by you" ? r.genre : "";
+    const g = await pickGenre(`Genre for ${r.name}`, `Now: ${r.genre || "no genre"} (${r.source}).` + (r.tags ? ` ${r.tags}` : ""), cur);
+    if (g === null) return;
+    const G = (x) => post("/api/genre", { kind: "artist", key: r.artist_key, family: x });
+    return act(G(g), () => act(G(cur)));
+  }
+  if (a === "boost") {
+    const v = askBoost(r.name); if (v === null) return;
+    const B = (x) => post("/api/boost", { kind: "artist", key: r.artist_key, boost: x });
+    return act(B(v), () => act(B(r.boost || 1)));
+  }
+}
+async function albumAction(sel) {
+  const a = sel.value; sel.value = "";
+  const r = ROWS["l:" + sel.closest(".acc-row").dataset.album];
+  if (!a || !r) return;
+  const label = (r.album || "") + " — " + (r.album_artist || "");
+  const L = (banned) => post("/api/ban_album", { album_key: r.album_key, label, banned });
+  if (a === "ban") { if (!confirm(`Never play the album "${r.album}" again?`)) return; return act(L(true), () => act(L(false))); }
+  if (a === "unban") return act(L(false), () => act(L(true)));
+  if (a === "boost") {
+    const v = askBoost(`the album "${r.album}"`); if (v === null) return;
+    const B = (x) => post("/api/boost", { kind: "album", key: r.album_key, label, boost: x });
+    return act(B(v), () => act(B(r.boost || 1)));
+  }
+  if (a === "genre") {
+    const cur = r.source === "set by you" ? r.genre : "";
+    const g = await pickGenre(`Genre for "${r.album}"`, `Now: ${r.genre || "no genre"} (${r.source}). An album setting beats the artist's.`, cur);
+    if (g === null) return;
+    const G = (x) => post("/api/genre", { kind: "album", key: r.album_key, label, family: x });
+    return act(G(g), () => act(G(cur)));
+  }
+  if (a === "queue") {
+    const d = await api("/api/browse/tracks?" + new URLSearchParams({ artist_key: r.artist_key, album_key: r.album_key }));
+    const first = d.tracks.find((t) => !t.banned);
+    if (!first) return toast("That album has no playable tracks.", null, true);
+    return act(post("/api/queue", { id: first.id }));
+  }
+}
+
+let SCHEMA = [];
+async function loadSettings() {
+  const d = await api("/api/settings");
+  SCHEMA = d.schema;
+  const groups = {};
+  for (const s of d.schema) if (!s.hidden) (groups[s.group] = groups[s.group] || []).push(s);
+  let html = "";
+  for (const [g, items] of Object.entries(groups)) {
+    html += `<div class="card"><h2>${esc(g)}</h2>`;
+    if (g === "Library") html += `<p class="muted">Music folders are chosen on the <b>Music folders</b> tab.</p>`;
+    for (const s of items) {
+      if (s.custom) continue;
+      const v = d.values[s.key];
+      let input;
+      const id = "set-" + s.key;
+      if (s.type === "bool") input = `<input id="${id}" type="checkbox" ${v ? "checked" : ""}>`;
+      else if (s.type === "list") input = `<textarea id="${id}">${esc((v || []).join("\n"))}</textarea>`;
+      else if (s.type === "int" || s.type === "float")
+        input = `<input id="${id}" type="number" value="${esc(v)}" ${s.min != null ? `min="${s.min}"` : ""} ${s.max != null ? `max="${s.max}"` : ""} step="${s.step || (s.type === "int" ? 1 : "any")}">`;
+      else input = `<input id="${id}" type="${s.type === "password" ? "password" : "text"}" value="${esc(v)}">`;
+      html += `<div class="setting"><div><div>${esc(s.label)}</div>${s.help ? `<div class="help">${esc(s.help)}</div>` : ""}
+        ${s.restart ? `<div class="restart">Takes effect after a restart</div>` : ""}</div><div>${input}</div></div>`;
+    }
+    html += `</div>`;
+  }
+  document.getElementById("settingsForm").innerHTML = html;
+}
+
+async function saveSettings() {
+  const out = {};
+  for (const s of SCHEMA) {
+    if (s.custom || s.hidden) continue;
+    const el = document.getElementById("set-" + s.key);
+    if (!el) continue;
+    out[s.key] = s.type === "bool" ? el.checked : s.type === "list" ? el.value.split("\n") : el.value;
+  }
+  const r = await post("/api/settings", out);
+  const msg = document.getElementById("saveMsg");
+  msg.textContent = r.ok ? "Saved." + (r.restart_needed ? " Some changes need a restart." : "") : "Problem: " + r.errors.join("; ");
+  document.getElementById("restartBanner").classList.toggle("hidden", !r.restart_needed);
+  setTimeout(() => (msg.textContent = ""), 6000);
+  if (out.admin_password !== undefined) { PW = out.admin_password; sessionStorage.setItem("pw", PW); }
+}
+
+async function restart() {
+  if (!confirm("Restart the station? The stream will drop for a few seconds.")) return;
+  const d = await api("/api/settings");
+  const port = d.values.admin_port;
+  await post("/api/restart");
+  const url = location.protocol + "//" + location.hostname + ":" + port + "/";
+  document.body.innerHTML = `<div class="wrap"><div class="card">Restarting… this page will reload in a few seconds.
+    ${String(port) !== location.port ? `<p>The admin page is moving to <a href="${url}">${url}</a>. Update your bookmark.</p>` : ""}</div></div>`;
+  setTimeout(() => (location.href = url), 9000);
+}
+
+/* ---------------- Folder picker ---------------- */
+let FOLD = null;   // {inc:[], exc:[]}
+const norm = (p) => String(p).replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+const under = (p, roots) => roots.some((r) => norm(p).startsWith(norm(r) + "/"));
+function stateOf(p) {
+  const n = norm(p);
+  if (FOLD.exc.some((x) => norm(x) === n)) return "excluded";
+  if (FOLD.inc.some((x) => norm(x) === n)) return "included";
+  if (under(p, FOLD.exc)) return "inside-excluded";
+  if (under(p, FOLD.inc)) return "inside-included";
+  if (FOLD.inc.some((r) => norm(r).startsWith(n + "/"))) return "contains-included";
+  return "";
+}
+async function initFolders(force) {
+  if (FOLD && !force) { renderFolderUIs(); return; }
+  const d = await api("/api/settings");
+  FOLD = { inc: [...d.values.music_folders], exc: [...d.values.exclude_folders] };
+  renderFolderUIs(true);
+}
+function renderFolderUIs(rebuildTree) {
+  document.querySelectorAll(".folderUI").forEach((box) => {
+    if (rebuildTree || !box.dataset.built) {
+      box.innerHTML = `<div class="chosen"></div><div class="tree"></div>`;
+      box.dataset.built = "1";
+      loadNode(box.querySelector(".tree"), "");
+    }
+    const chips = (list, cls, kind) => list.map((p, i) =>
+      `<div class="chip ${cls}"><span>${esc(p)}</span><button class="b small" onclick="removeFolder('${kind}',${i})">Remove</button></div>`).join("");
+    box.querySelector(".chosen").innerHTML =
+      `<b>Included</b>${FOLD.inc.length ? `<div class="chips">${chips(FOLD.inc, "", "inc")}</div>` : `<p class="muted">None yet. Open a drive below and click Include.</p>`}` +
+      (FOLD.exc.length ? `<b>Excluded</b><div class="chips">${chips(FOLD.exc, "ex", "exc")}</div>` : "");
+    box.querySelectorAll(".node").forEach(paintNode);
+  });
+}
+function paintNode(node) {
+  const p = node.dataset.path, st = stateOf(p);
+  const name = node.querySelector(":scope > .line .fname");
+  name.className = "fname " + (st === "included" ? "st-in" : st === "excluded" ? "st-ex" : st.startsWith("inside") ? "st-dim" : "");
+  let btns = "";
+  const scanBtns = document.getElementById("main").classList.contains("hidden") ? "" :
+    `<button class="b small" data-act="rescan">Rescan</button><button class="b small" data-act="reread">Re-read tags</button>`;
+  if (st === "included") btns = scanBtns + `<button class="b small" data-act="remove">Remove</button>`;
+  else if (st === "excluded") btns = `<button class="b small" data-act="remove">Remove</button>`;
+  else if (st === "inside-included") btns = scanBtns + `<button class="b small" data-act="exc">Exclude</button>`;
+  else if (st !== "inside-excluded") btns = `<button class="b small" data-act="inc">Include</button>`;
+  const tag = st === "included" ? "included" : st === "excluded" ? "excluded" : st === "inside-included" ? "will play"
+            : st === "inside-excluded" ? "skipped" : st === "contains-included" ? "has included folders inside" : "";
+  node.querySelector(":scope > .line .acts").innerHTML = (tag ? `<span class="tag">${tag}</span>` : "") + btns;
+  node.querySelectorAll(":scope > .line .acts button").forEach((b) => (b.onclick = () => folderAction(b.dataset.act, p)));
+}
+async function loadNode(container, path) {
+  container.innerHTML = `<div class="muted" style="padding:4px 10px">Loading…</div>`;
+  const d = await api("/api/browse?" + new URLSearchParams({ path }));
+  container.innerHTML = "";
+  if (d.error) container.innerHTML = `<div class="muted" style="padding:4px 10px">Can't open this folder: ${esc(d.error)}</div>`;
+  else if (!d.dirs.length) container.innerHTML = `<div class="muted" style="padding:4px 10px">No subfolders</div>`;
+  for (const x of d.dirs) {
+    const node = document.createElement("div");
+    node.className = "node";
+    node.dataset.path = x.path;
+    node.innerHTML = `<div class="line"><span class="tog">▸</span><span class="fname">${esc(x.name)}</span><span class="acts"></span></div><div class="kids hidden"></div>`;
+    const tog = node.querySelector(".tog"), kids = node.querySelector(".kids");
+    const toggle = () => {
+      const open = kids.classList.toggle("hidden") === false;
+      tog.textContent = open ? "▾" : "▸";
+      if (open && !kids.dataset.loaded) { kids.dataset.loaded = "1"; loadNode(kids, x.path); }
+    };
+    tog.onclick = toggle;
+    node.querySelector(".fname").onclick = toggle;
+    container.append(node);
+    paintNode(node);
+  }
+}
+function folderAction(act, p) {
+  if (act === "rescan" || act === "reread") return rescan(p, act === "reread");
+  const n = norm(p);
+  if (act === "inc") {
+    FOLD.inc = FOLD.inc.filter((x) => !norm(x).startsWith(n + "/"));   // a parent replaces its children
+    FOLD.exc = FOLD.exc.filter((x) => norm(x) !== n);
+    FOLD.inc.push(p);
+  } else if (act === "exc") {
+    FOLD.exc = FOLD.exc.filter((x) => !norm(x).startsWith(n + "/"));
+    FOLD.exc.push(p);
+  } else {
+    FOLD.inc = FOLD.inc.filter((x) => norm(x) !== n);
+    FOLD.exc = FOLD.exc.filter((x) => norm(x) !== n);
+  }
+  FOLD.exc = FOLD.exc.filter((x) => under(x, FOLD.inc));   // exclusions only matter inside included folders
+  renderFolderUIs();
+}
+function removeFolder(kind, i) {
+  FOLD[kind].splice(i, 1);
+  FOLD.exc = FOLD.exc.filter((x) => under(x, FOLD.inc));
+  renderFolderUIs();
+}
+async function saveFolders() {
+  const r = await post("/api/folders", { music_folders: FOLD.inc, exclude_folders: FOLD.exc });
+  const m = document.getElementById("foldersMsg");
+  m.textContent = r.ok ? "Saved. Rescanning now; progress is on the Status tab." : "Problem: " + r.errors.join("; ");
+  setTimeout(() => (m.textContent = ""), 8000);
+}
+async function finishSetup() {
+  const m = document.getElementById("setupMsg");
+  if (!FOLD || !FOLD.inc.length) { m.textContent = "Choose at least one folder first."; return; }
+  let r = await post("/api/folders", { music_folders: FOLD.inc, exclude_folders: FOLD.exc });
+  if (r.ok) r = await post("/api/setup/finish");
+  if (!r.ok) { m.textContent = "Problem: " + r.errors.join("; "); return; }
+  m.textContent = "Scanning started!";
+  FOLD = null;
+  setTimeout(load, 1000);
+}
+
+/* ---------------- Coming up (line-up) ---------------- */
+let LINEUP = [];
+function renderLineup(items) {
+  LINEUP = items;
+  const tb = document.getElementById("lineup");
+  if (!items.length) { tb.innerHTML = `<tr><td class="muted">Planning the next songs… (this takes a moment)</td></tr>`; return; }
+  tb.innerHTML = items.map((t, i) => `<tr>
+    <td class="muted" style="width:28px">${i + 1}</td>
+    <td><b>${esc(t.title)}</b> <span class="muted">·</span> ${esc(t.artist)}
+      <div class="muted" style="font-size:13px">${esc([t.album, t.year].filter(Boolean).join(" · "))}</div>
+      <div style="margin-top:4px">${t.locked ? `<span class="tag new">${t.skip_pending ? "will be skipped as it starts" : "starting soon"}</span>` : ""}
+        ${t.reason ? `<span class="tag">why: ${esc(t.reason)}</span>` : ""}${t.is_new ? '<span class="tag new">new release</span>' : ""}
+        ${t.pair_next ? '<span class="tag">→ connected to the next song</span>' : ""}
+        ${t.artist_boost != 1 ? `<span class="tag">artist ×${t.artist_boost}</span>` : ""}${t.album_boost != 1 ? `<span class="tag">album ×${t.album_boost}</span>` : ""}</div></td>
+    <td style="width:210px"><select onchange="lineupAction(this, ${i})">
+      <option value="">Actions…</option>
+      <option value="skip">${t.locked ? "Skip when it starts" : "Skip"}</option>
+      <option value="ban">Never play this song</option>
+      <option value="banartist">Never play this artist</option>
+      <option value="banalbum">Never play this album</option>
+      <option value="boostartist">Boost this artist…</option>
+      <option value="boostalbum">Boost this album…</option>
+    </select></td></tr>`).join("");
+}
+async function lineupAction(sel, i) {
+  const a = sel.value; sel.value = "";
+  const t = LINEUP[i];
+  if (!a || !t) return;
+  const label = (t.album || "") + " — " + t.artist;
+  const T = (b) => post("/api/ban_track", { id: t.id, banned: b });
+  const A = (b) => post("/api/ban_artist", { artist_key: t.artist_key, banned: b });
+  const L = (b) => post("/api/ban_album", { album_key: t.album_key, label, banned: b });
+  if (a === "skip") return act(post("/api/lineup/skip", { id: t.id }));
+  if (a === "ban") { if (!confirm(`Never play "${t.title}" again?`)) return; return act(T(true), () => act(T(false))); }
+  if (a === "banartist") { if (!confirm(`Never play ${t.artist} again?`)) return; return act(A(true), () => act(A(false))); }
+  if (a === "banalbum") { if (!confirm(`Never play the album "${t.album}" again?`)) return; return act(L(true), () => act(L(false))); }
+  if (a === "boostartist" || a === "boostalbum") {
+    const isA = a === "boostartist", old = isA ? t.artist_boost : t.album_boost;
+    const v = askBoost(isA ? t.artist : `the album "${t.album}"`); if (v === null) return;
+    const B = (x) => post("/api/boost", isA ? { kind: "artist", key: t.artist_key, boost: x } : { kind: "album", key: t.album_key, label, boost: x });
+    return act(B(v), () => act(B(old || 1)));
+  }
+}
+
+/* ---------------- Library actions, boosts, connected tracks ---------------- */
+async function trackAction(sel, id, artistKey, albumKey, albumLabel, bannedView) {
+  const a = sel.value; sel.value = "";
+  if (!a) return;
+  if (a === "queue") { await post("/api/queue", { id }); alert("Lined up."); return; }
+  if (a === "ban" || a === "unban") await post("/api/ban_track", { id, banned: a === "ban" });
+  if (a === "banartist" || a === "unbanartist") await post("/api/ban_artist", { artist_key: artistKey, banned: a === "banartist" });
+  if (a === "boostartist" || a === "boostalbum") {
+    const v = prompt("Boost: how many times as often? (1 = normal, 2 = twice as often, up to 10)", "2");
+    if (v === null) return;
+    await post("/api/boost", a === "boostartist" ? { kind: "artist", key: artistKey, boost: parseFloat(v) || 1 }
+                                                 : { kind: "album", key: albumKey, label: albumLabel, boost: parseFloat(v) || 1 });
+    loadBoosts();
+  }
+  if (a === "pair" || a === "unpair") {
+    const r = await post("/api/pair", { first_id: id, enabled: a === "pair" });
+    if (!r.ok) alert(r.message || "Couldn't do that.");
+    loadPairs();
+  }
+  search(bannedView);
+}
+async function boostCurrent(kind) {
+  if (!current) return;
+  const c = current, isA = kind === "artist", old = isA ? c.artist_boost : c.album_boost;
+  const label = (c.album || "") + " — " + c.artist;
+  const v = askBoost(isA ? c.artist : `the album "${c.album || ""}"`); if (v === null) return;
+  const B = (x) => post("/api/boost", isA ? { kind, key: c.artist_key, boost: x } : { kind, key: c.album_key, label, boost: x });
+  return act(B(v), () => act(B(old || 1)));
+}
+async function loadBoosts() {
+  const d = await api("/api/boosts");
+  const row = (kind, key, label, b) => `<div class="chip"><span>${esc(label)} <b>×${b}</b></span>
+     <button class="b small" onclick='setBoost(${JSON.stringify(kind)}, ${esc(JSON.stringify(key))}, ${esc(JSON.stringify(label))})'>Change</button>
+     <button class="b small" onclick='act(post("/api/boost", {kind:${JSON.stringify(kind)}, key:${esc(JSON.stringify(key))}, boost:1}))'>Remove</button></div>`;
+  const html = d.artists.map((a) => row("artist", a.artist_key, "Artist: " + a.name, a.boost)).join("") +
+               d.albums.map((a) => row("album", a.album_key, "Album: " + a.label, a.boost)).join("");
+  const bans = (d.album_bans || []).map((a) => `<div class="chip ex"><span>Album: ${esc(a.label)} <b>never plays</b></span>
+     <button class="b small" onclick='act(post("/api/ban_album", {album_key:${esc(JSON.stringify(a.album_key))}, banned:false}))'>Unban</button></div>`).join("");
+  document.getElementById("boostList").innerHTML = (html ? `<div class="chips">${html}</div>` : `<p class="muted">Nothing boosted yet. Use "Boost artist/album" in search results, the library browser or the Status tab.</p>`) +
+    (bans ? `<b>Banned albums</b><div class="chips">${bans}</div>` : "");
+}
+async function setBoost(kind, key, label) {
+  const v = prompt("How many times as often? (1 = normal, up to 10)", "2");
+  if (v === null) return;
+  await act(post("/api/boost", { kind, key, label: label.replace(/^Album: /, ""), boost: parseFloat(v) || 1 }));
+}
+let PAIRVIEW = "connected";
+async function pairDecide(body) {
+  const r = await post("/api/pairs/decide", body);
+  toast(r.message || (r.ok ? "Done." : "That didn't work."), null, !r.ok);
+  loadPairs();
+}
+async function findPairs() {
+  const r = await post("/api/pairs/find", {});
+  toast(r.message || "Started.", null, !r.ok);
+  PAIRVIEW = "suggested";
+  loadPairs();
+}
+async function loadPairs() {
+  const d = await api("/api/pairs?view=" + PAIRVIEW);
+  for (const v of ["connected", "suggested", "off"]) {
+    const b = document.getElementById("pv-" + v);
+    b.classList.toggle("primary", v === PAIRVIEW);
+    b.textContent = { connected: "Connected", suggested: "Suggested", off: "Turned off / rejected" }[v] + ` (${n(d.counts[v])})`;
+  }
+  const J = d.job || {};
+  document.getElementById("pairJob").innerHTML = J.running
+    ? `Listening to possible joins: ${n(J.done)} of ${n(J.total)} checked, ${n(J.found)} suggestion(s) so far…`
+    : J.finished ? `Last search finished ${ago(J.finished)}: ${n(J.found)} new suggestion(s) from ${n(J.done)} joins checked.`
+    : `${n(d.checked)} possible joins checked so far. "Look for suggestions" checks any new ones (only tracks that have been analyzed).`;
+  if (J.running) { clearTimeout(window._pj); window._pj = setTimeout(() => { if (!document.getElementById("tab-library").classList.contains("hidden")) loadPairs(); }, 4000); }
+  const bulk = document.getElementById("pairBulk");
+  bulk.innerHTML = PAIRVIEW === "suggested" && d.pairs.length
+    ? `<button class="b small primary" onclick="if(confirm('Connect all ${d.counts.suggested} suggested pairs?'))pairDecide({action:'approve_all'})">Approve all</button>
+       <button class="b small" onclick="if(confirm('Reject all ${d.counts.suggested} suggested pairs?'))pairDecide({action:'reject_all'})">Reject all</button>`
+    : PAIRVIEW === "connected" && d.pairs.length
+    ? `<button class="b small" onclick="if(confirm('Disconnect all ${d.counts.connected} connected pairs? Every song will play on its own.'))pairDecide({action:'disconnect_all'})">Disconnect all</button>` : "";
+  const row = (p) => {
+    const ids = `first_id:${p.first_id},second_id:${p.second_id}`;
+    const album = esc(JSON.stringify(p.album_key || ""));
+    let btns;
+    if (PAIRVIEW === "suggested") btns = `<button class="b small primary" onclick="pairDecide({action:'approve',${ids}})">Approve</button>
+        <button class="b small" onclick="pairDecide({action:'reject',${ids}})">Reject</button>
+        <button class="b small" title="Approve every suggestion on this album" onclick='pairDecide({action:"approve_all",album_key:${album}})'>Approve album</button>`;
+    else if (PAIRVIEW === "connected") btns = `<button class="b small" onclick="act(post('/api/pair',{${ids},enabled:false}),()=>act(post('/api/pair',{${ids},enabled:true}))).then(loadPairs)">Disconnect</button>`;
+    else btns = `<button class="b small" onclick="act(post('/api/pair',{${ids},enabled:true}),()=>act(post('/api/pair',{${ids},enabled:false}))).then(loadPairs)">Connect</button>`;
+    const score = PAIRVIEW === "suggested" && p.score != null ? `<span class="tag">match ${Math.round(p.score * 100)}%</span>` : "";
+    return `<tr><td>${esc(p.artist)}</td>
+      <td>${p.first_no || "?"}. ${esc(p.first_title)} → ${p.second_no || "?"}. ${esc(p.second_title)}<div class="muted" style="font-size:13px">${esc(p.album || "")}</div></td>
+      <td>${score}</td><td style="white-space:nowrap">${btns}</td></tr>`;
+  };
+  const empty = { connected: "No connected tracks. Connect songs yourself from the library browser, or approve suggestions.",
+                  suggested: J.running ? "Nothing found yet…" : "No suggestions waiting. Use \"Look for suggestions\" to search your analyzed tracks.",
+                  off: "Nothing here. Pairs you disconnect or reject are listed here and are never suggested again." }[PAIRVIEW];
+  document.getElementById("pairList").innerHTML = d.pairs.length ? d.pairs.map(row).join("") +
+    (d.pairs.length >= 500 ? `<tr><td colspan="4" class="muted">Showing the first 500.</td></tr>` : "")
+    : `<tr><td class="muted">${empty}</td></tr>`;
+}
+
+/* ---------------- Requests ---------------- */
+async function loadRequests(s) {
+  const card = document.getElementById("reqCard");
+  const settingsOn = s && s.pending_requests !== undefined;
+  const d = await api("/api/requests");
+  const rows = d.requests;
+  card.classList.toggle("hidden", !rows.length && !d.played_today);
+  const STAGE = { pending: "waiting for approval", approved: "approved: waiting for its turn", lined_up: "coming up" };
+  document.getElementById("reqPlayed").textContent = d.played_today ? `Played today: ${d.played_today} request${d.played_today === 1 ? "" : "s"}.` : "";
+  document.getElementById("reqList").innerHTML = rows.map((r) => `<tr>
+    <td>${esc(r.artist)} – ${esc(r.title)}${r.name ? `<div class="muted" style="font-size:13px">from ${esc(r.name)}</div>` : ""}</td>
+    <td class="muted">${ago(r.ts)}</td><td><span class="tag">${esc(STAGE[r.status] || r.status)}</span></td>
+    <td style="white-space:nowrap">${r.status === "pending" ? `<button class="b small primary" onclick="act(post('/api/requests/decide',{id:${r.id},approve:true}))">Approve</button> ` : ""}<button class="b small" onclick="act(post('/api/requests/decide',{id:${r.id},approve:false}))">Reject</button></td></tr>`).join("");
+}
+
+/* ---------------- Rescans ---------------- */
+async function rescan(folder, reread) {
+  const r = await post("/api/rescan", { folder, reread });
+  const m = document.getElementById("foldersMsg");
+  if (m) { m.textContent = r.message || (r.ok ? "Rescan queued." : "Couldn't start the rescan."); setTimeout(() => (m.textContent = ""), 8000); }
+}
+
+/* ---------------- Shows ---------------- */
+let SHOWMETA = null, EDIT_SHOW = null;
+async function loadShows() {
+  const d = await api("/api/shows");
+  SHOWMETA = d;
+  const days = (str) => (str || "").split(",").filter(Boolean).map((i) => d.days[+i]).join(", ") || "no days";
+  document.getElementById("showList").innerHTML = d.shows.length ? d.shows.map((sh) => `<tr>
+    <td><b>${esc(sh.name)}</b>${d.active && d.active.id === sh.id ? ' <span class="tag new">on now</span>' : ""}${sh.enabled ? "" : ' <span class="tag">off</span>'}</td>
+    <td>${esc(days(sh.days))}, ${esc(sh.start)}–${esc(sh.end)}</td><td>${esc(sh.kind)}: ${esc(sh.value)}</td><td>${Math.round(sh.share * 100)}%</td>
+    <td style="white-space:nowrap"><button class="b small" onclick='editShow(${JSON.stringify(sh.id)})'>Edit</button>
+      <button class="b small" onclick='toggleShow(${JSON.stringify(sh.id)})'>${sh.enabled ? "Turn off" : "Turn on"}</button>
+      <button class="b small" onclick="if(confirm('Delete this show?'))post('/api/shows/delete',{id:${sh.id}}).then(loadShows)">Delete</button></td></tr>`).join("")
+    : `<tr><td colspan="5" class="muted">No shows yet. Add one below.</td></tr>`;
+  if (!document.getElementById("sh-days").children.length) {
+    document.getElementById("sh-days").innerHTML = d.days.map((n, i) => `<label style="display:inline-flex;gap:4px;align-items:center;margin-right:10px;color:var(--text)"><input type="checkbox" value="${i}" style="width:auto;display:inline;margin:0">${n}</label>`).join("");
+    showKindChanged();
+  }
+}
+function showKindChanged(value) {
+  const kind = document.getElementById("sh-kind").value;
+  const wrap = document.getElementById("sh-value-wrap");
+  const v = value ?? "";
+  if (kind === "genre") wrap.innerHTML = `Which genre<select id="sh-value">${SHOWMETA.genres.map((g) => `<option ${g === v ? "selected" : ""}>${esc(g)}</option>`).join("")}</select>`;
+  else if (kind === "decade") wrap.innerHTML = `Which decade<input id="sh-value" type="text" placeholder="1970" value="${esc(v)}">`;
+  else if (kind === "artist") wrap.innerHTML = `Which artist<input id="sh-value" type="text" placeholder="Muddy Waters" value="${esc(v)}">`;
+  else wrap.innerHTML = `Which folder (full path)<input id="sh-value" type="text" placeholder="D:\\Music\\Blues" value="${esc(v)}">`;
+}
+function editShow(id) {
+  const sh = SHOWMETA.shows.find((x) => x.id === id);
+  EDIT_SHOW = id;
+  document.getElementById("showFormTitle").textContent = "Edit show";
+  document.getElementById("sh-name").value = sh.name;
+  document.getElementById("sh-start").value = sh.start;
+  document.getElementById("sh-end").value = sh.end;
+  document.getElementById("sh-kind").value = sh.kind;
+  document.getElementById("sh-share").value = sh.share;
+  showKindChanged(sh.value);
+  const days = (sh.days || "").split(",");
+  document.querySelectorAll("#sh-days input").forEach((c) => (c.checked = days.includes(c.value)));
+}
+function resetShowForm() {
+  EDIT_SHOW = null;
+  document.getElementById("showFormTitle").textContent = "Add a show";
+  document.getElementById("sh-name").value = "";
+  document.querySelectorAll("#sh-days input").forEach((c) => (c.checked = false));
+  showKindChanged();
+}
+async function saveShow() {
+  const days = [...document.querySelectorAll("#sh-days input:checked")].map((c) => +c.value);
+  const m = document.getElementById("showMsg");
+  if (!days.length) { m.textContent = "Pick at least one day."; return; }
+  const sh = EDIT_SHOW ? SHOWMETA.shows.find((x) => x.id === EDIT_SHOW) : {};
+  await post("/api/shows/save", { id: EDIT_SHOW, name: document.getElementById("sh-name").value || "Show", days,
+    start: document.getElementById("sh-start").value, end: document.getElementById("sh-end").value,
+    kind: document.getElementById("sh-kind").value, value: document.getElementById("sh-value").value,
+    share: parseFloat(document.getElementById("sh-share").value) || 0.8, enabled: sh.enabled ?? 1 });
+  m.textContent = "Saved."; setTimeout(() => (m.textContent = ""), 4000);
+  resetShowForm(); loadShows();
+}
+async function toggleShow(id) {
+  const sh = SHOWMETA.shows.find((x) => x.id === id);
+  await post("/api/shows/save", Object.assign({}, sh, { days: (sh.days || "").split(",").filter(Boolean), enabled: !sh.enabled }));
+  loadShows();
+}
+
+/* ---------------- Stats ---------------- */
+function bars(rows, label, value) {
+  const max = Math.max(1, ...rows.map(value));
+  return rows.map((r) => `<div class="hbar"><span class="lbl">${esc(label(r))}</span><div class="track"><div class="fill" style="width:${(value(r) / max) * 100}%"></div></div><span>${value(r)}</span></div>`).join("") || `<p class="muted">Nothing yet.</p>`;
+}
+async function loadStats() {
+  const d = await api("/api/stats?days=" + document.getElementById("statDays").value);
+  const m = d.mix || {};
+  const tot = (m.hits || 0) + (m.deep || 0) + (m.unknown || 0);
+  const pct = (x) => (tot ? Math.round(((x || 0) / tot) * 100) + "%" : "–");
+  const hours = Array.from({ length: 24 }, (_, h) => (d.listeners_by_hour.find((x) => x.hour === h) || { hour: h, avg: 0 }));
+  document.getElementById("statsBody").innerHTML = `
+  <div class="card"><h2>Overview</h2><div class="grid">
+    ${stat("songs played", n(d.plays))}${stat("hits", pct(m.hits))}${stat("deeper cuts", pct(m.deep))}
+    ${stat("popularity unknown", pct(m.unknown))}${stat("new releases", pct(m.new_releases))}${stat("peak listeners", n(d.peak_listeners))}</div></div>
+  <div class="card"><h2>Most played artists</h2>${bars(d.top_artists, (r) => r.artist, (r) => r.n)}</div>
+  <div class="card"><h2>Genre mix</h2>${bars(d.genres, (r) => r.genre, (r) => r.n)}</div>
+  <div class="card"><h2>Decades</h2>${bars(d.decades, (r) => r.decade + "s", (r) => r.n)}</div>
+  <div class="card"><h2>Average listeners by hour of day</h2>${bars(hours, (r) => String(r.hour).padStart(2, "0") + ":00", (r) => r.avg)}</div>
+  <div class="card"><h2>Most liked songs</h2>${bars(d.liked, (r) => r.artist + " – " + r.title, (r) => r.n)}</div>
+  <div class="card"><h2>Requests</h2>${bars(d.requests, (r) => ({ pending: "waiting for approval", approved: "approved, waiting", lined_up: "coming up", played: "played", rejected: "rejected", skipped: "no longer available" })[r.status] || r.status, (r) => r.n)}</div>`;
+}
+
+/* ---------------- Help ---------------- */
+function renderHelp() {
+  const s = STATUS || {};
+  const ip = s.lan_ip || "this-pc", pp = s.public_port || 8000, ap = s.admin_port || 8001;
+  document.getElementById("helpBody").innerHTML = `
+<h3>Your addresses</h3>
+<ul>
+  <li><b>Public page (share this):</b> <code>http://${ip}:${pp}/</code> at home. From outside your home, use <code>http://YOUR-PUBLIC-IP:${pp}/</code> (see "Letting people outside your home listen").</li>
+  <li><b>Stream for media players</b> (VLC, foobar2000, Winamp, phone radio apps): <code>http://${ip}:${pp}/stream</code></li>
+  <li><b>This admin page:</b> <code>http://localhost:${ap}/</code> on this PC, or <code>http://${ip}:${ap}/</code> from a phone or laptop on your home network. It never works from outside your home.</li>
+</ul>
+
+<h3>Choosing music folders</h3>
+<ol>
+  <li>Go to the <b>Music folders</b> tab.</li>
+  <li>Click a drive or folder name to open it. Click <b>Include</b> on each folder that contains music. Everything inside it is included.</li>
+  <li>To skip part of an included folder (audiobooks, comedy, holiday music), open it and click <b>Exclude</b> on that subfolder.</li>
+  <li>Click <b>Save folders</b>. A rescan starts right away; watch it on the <b>Status</b> tab.</li>
+</ol>
+<p>New music you copy into an included folder is picked up automatically (every ${"few"} hours, set by <i>Settings → Library → Rescan every</i>), or immediately with <b>Status → Rescan library now</b>.
+If your music drive is an external USB drive, keep its drive letter the same (Windows: <i>Disk Management → right-click the drive → Change Drive Letter</i>). When the drive is unplugged, its songs are skipped, not forgotten.</p>
+
+<h3>Changing the port</h3>
+<ol>
+  <li>Go to <b>Settings → Stream</b> and change <b>Public port</b> (for listeners) and/or <b>Admin port</b> (this page). Use a number between 1024 and 65535 that nothing else uses, e.g. 8080 or 8500.</li>
+  <li>Click <b>Save settings</b>, then <b>Restart station</b>.</li>
+  <li>The Windows Firewall is updated automatically on restart. The Status tab shows the result on the "Firewall" line.</li>
+  <li>If you changed the public port, <b>update the port forward on your router</b> to the new number, and give listeners the new address.</li>
+  <li>If you changed the admin port, this page moves to the new port after the restart. You're redirected automatically.</li>
+</ol>
+
+<h3>Letting people outside your home listen</h3>
+<ol>
+  <li><b>Fix this PC's local address:</b> in your router's settings, find "DHCP reservation" (or "static lease") and reserve <code>${ip}</code> for this PC.</li>
+  <li><b>Forward the port:</b> in your router's "Port forwarding" (or "Virtual server") page, forward <b>TCP ${pp}</b> to <code>${ip}</code>. <b>Never forward ${ap}</b>.</li>
+  <li><b>Find your public IP:</b> search "what is my IP" from a device at home. Listeners use <code>http://THAT-IP:${pp}/</code>.</li>
+  <li><b>Test it:</b> open that address on your phone with Wi-Fi turned off.</li>
+  <li><b>Optional, a name that doesn't change:</b> home IPs change now and then. A free dynamic-DNS service (e.g. duckdns.org, or the DDNS feature built into many routers) gives you an address like <code>http://myradio.duckdns.org:${pp}/</code>.</li>
+</ol>
+<p>If it works at home but not from outside, your provider may use "CGNAT", which blocks incoming connections. Ask them for a public IP address.</p>
+
+<h3>Everyday controls</h3>
+<ul>
+  <li><b>Skip / Never play this song / Never play this artist:</b> buttons on the Status tab.</li>
+  <li><b>Coming up:</b> the Status tab lists the next 5 songs, each with Skip, Never play this song/artist and Boost. Skipping one re-chooses the songs after it so the segues still fit. The very next song is locked about 20 seconds before it starts; skipping it then fades it out as soon as it begins. Requests, Play next and settings changes re-plan the list straight away.</li>
+  <li><b>Listening now</b> counts players actually receiving audio, and one player counts once even if it opens several connections. Paused or closed players drop off within about 20–30 seconds. Peak today is shown beside it.</li>
+  <li><b>Undo a ban, or play a specific song next:</b> <b>Library &amp; boosts</b> tab. Search for it, browse to it, or click "Show banned". Every action also shows a message at the bottom of the page with an <b>Undo</b> button.</li>
+  <li><b>Never play an album:</b> "Never play this album" is on the song on air, in Coming up, in search results and in the library browser. Banned albums are listed under the Boost list with an Unban button. Unlike excluding a folder, a banned album stays in your library (searchable, in Stats) and works however your folders are organized.</li>
+  <li><b>Browse your library:</b> Library &amp; boosts → Browse your library. Pick a letter (each shows how many artists it has; click it again to close), type part of a name, or choose a genre. Artists appear in a compact grid; click one to see their albums, and open an album to see its tracks. Each level has its own Actions menu (ban, boost, set genre, play an album next). A leading "The" is ignored, so The Cramps are under C.</li>
+  <li><b>Banned list:</b> "Show banned" lists banned artists and banned albums one line each (with how many songs that covers), then songs you banned one at a time. Each has its own Unban.</li>
+  <li><b>Genres:</b> each artist shows its genre group in the browser; hover it to see where it came from (file tags, MusicBrainz, or set by you) and the tags behind it. "Set genre…" in an artist's or album's Actions menu picks a group yourself; an album setting beats the artist's, and yours beats file tags and lookups (rescans and lookups won't change it). "Use automatic" goes back. Choose "No genre yet" in the genre filter to find artists with no genre at all.</li>
+  <li><b>Fine-tuning:</b> <b>Settings</b> tab. Every setting has a short explanation, and most take effect immediately.</li>
+  <li><b>Start menu → Vibe Radio</b> has: <i>Vibe Radio</i> (this page), <i>Listen to Vibe Radio</i>, <i>Start station</i>, <i>Stop station</i>, <i>Troubleshoot (run in a window)</i> (shows the live log), and <i>Uninstall</i>.</li>
+</ul>
+
+<h3>Common adjustments</h3>
+<ul>
+  <li><b>Too many/too few hits:</b> <i>Settings → Popularity → Share of popular tracks</i> (0.7 = 70% hits).</li>
+  <li><b>Stays in one style too long / jumps around too much:</b> <i>Settings → Flow → Max songs in a row from one genre</i> and <i>Genre-change push</i>. <b>Genre jump size</b> decides how far one step can go: the station knows which genre groups are neighbours (punk ↔ rock ↔ blues ↔ soul…) and, the higher this is, the more it moves to a neighbour so big changes happen over two or three songs. 0 = anything can follow anything; 1 = neighbours only whenever possible.</li>
+  <li><b>Artist repeats too soon:</b> <i>Settings → Rotation → Artist cooldown</i>.</li>
+  <li><b>Crossfades too long or short:</b> <i>Settings → Transitions</i>.</li>
+  <li><b>Whole station too quiet/loud:</b> <i>Settings → Transitions → Target loudness</i> (e.g. -14 is louder, -18 quieter).</li>
+</ul>
+
+<h3>Rescanning specific folders</h3>
+<p>On the <b>Music folders</b> tab, included folders (and anything inside them) have <b>Rescan</b> and <b>Re-read tags</b> buttons.
+<b>Rescan</b> checks just that folder for new, changed or removed files, and takes seconds after you copy in an album. <b>Re-read tags</b> also reads every file's tags again. Use it after fixing tags with a tag editor that doesn't change the file's date.
+<b>Rescan everything now</b> does the whole library. Changed songs are re-analyzed and their popularity is looked up again automatically.</p>
+
+<h3>New releases, boosts and likes</h3>
+<ul>
+  <li><b>New releases</b> come up more often: this year's about 2×, last year's about 1.5×. The station uses the <i>original</i> release year when your tags have it, so remasters don't count as new. Set it in <i>Settings → New music &amp; favorites</i>.</li>
+  <li><b>Boost list:</b> make an artist or album come up more often from the Status tab ("Boost this artist/album") or from search results on the <b>Library &amp; boosts</b> tab. ×2 = about twice as often. Remove boosts on the same tab.</li>
+  <li><b>Likes:</b> listeners can tap ♥ on the public page. Likes show on the Stats tab, and can give well-liked songs a small boost (<i>Boost from likes</i>; 0 = just count them).</li>
+  <li>Cooldowns and smooth segues always still apply. Boosts make songs more likely, never forced.</li>
+</ul>
+
+<h3>Connected tracks</h3>
+<p>Some songs run straight into the next track (e.g. "Eruption" → "You Really Got Me"). Connected tracks always play back to back with no gap and no volume change.
+If the station picks the second track, it starts from the first one. Skipping during a connected set skips the rest of it. Only pairs you've made or approved are ever used.</p>
+<ul>
+  <li><b>Connect two songs yourself:</b> find the first song in the library browser (or search) on the <b>Library &amp; boosts</b> tab and choose "Connect to next track". This relies on correct track numbers in your tags.</li>
+  <li><b>Let the station suggest some:</b> press <b>Look for suggestions</b> in the Connected tracks card. It looks at analyzed tracks that end and start at full volume with no silence between them, then listens to each join and only suggests pairs where the sound carries straight across. Suggestions are never used until you approve them: approve or reject them one at a time, a whole album at a time, or all at once. It can take a while on a big library; it runs in the background.</li>
+  <li><b>Rejected and disconnected pairs</b> are listed under "Turned off / rejected" and are never suggested again. You can connect them from there if you change your mind.</li>
+  <li>Settings → Connected tracks: switch connected tracks off altogether, have the station look for suggestions once a day, and leave live albums out of suggestions (on by default).</li>
+</ul>
+
+<h3>Collaborations</h3>
+<p>Songs credited to several artists count under their main artist for the artist cooldown, popularity, genre, bans and boosts. "Santana feat. Rob Thomas" always counts as Santana. "Muddy Waters &amp; Johnny Winter" counts as Muddy Waters only if Muddy Waters also appears on his own in your library, so band names like "Simon &amp; Garfunkel" or "Earth, Wind &amp; Fire" stay whole. The full credit is still what's shown. In the library browser, collaborations appear under the main artist.</p>
+
+<h3>Duplicates and non-songs</h3>
+<p>The same song on an album, a best-of and a compilation counts as one song for the song cooldown, and the original-album version is usually picked.
+Tracks titled "Intro", "Skit", "Interview" and so on are skipped. Edit the word list in <i>Settings → Library</i>. Both can be turned off there.</p>
+
+<h3>Holiday music</h3>
+<p>Songs whose title, album, genre or folder mention Christmas, holidays and so on (editable word list, plus optional holiday folders) play only between the season dates (default Nov 25 – Dec 31), with a boost during the season. Turn it off in <i>Settings → Holiday music</i> to treat them like any other song.</p>
+
+<h3>Scheduled shows</h3>
+<p>On the <b>Shows</b> tab, add recurring blocks like "Blues Hour, Sundays 20:00–21:00". During a show, most songs (the share you choose, e.g. 80%) come from the chosen genre, decade, artist or folder, and the show's name appears on the public page. Shows can cross midnight (e.g. 23:00–01:00). The genre push is paused during genre and artist shows.</p>
+
+<h3>Time-of-day moods</h3>
+<p>Off by default. Turn it on in <i>Settings → Time of day</i> to favor calmer songs late at night and livelier ones in the morning (hours and strength adjustable). Calmer/livelier is judged from the audio analysis (tempo, busyness, brightness).</p>
+
+<h3>Station IDs</h3>
+<p>Put short audio clips (MP3, WAV…) in the <code>station_ids</code> folder in the station folder. One plays about every N songs (<i>Settings → Station IDs</i>), blended in like a song. If the folder is empty, songs just keep playing.</p>
+
+<h3>For listeners</h3>
+<ul>
+  <li><b>Phone lock screen and car display</b> show the song, artist and cover, with play/pause.</li>
+  <li><b>Add to home screen:</b> on a phone, open the public page and choose "Add to Home Screen" (iPhone: Share button; Android: ⋮ menu). It then opens like an app.</li>
+  <li><b>Up next</b> shows about 20 seconds before the switch (can be turned off).</li>
+  <li><b>Requests</b> (off by default): listeners search and request songs, one per listener every 30 minutes (adjustable). Requests can wait for your approval (Status tab → Listener requests) or play automatically. Cooldown rules still apply. The Listener requests card shows each request's stage (waiting for approval → approved: waiting for its turn → coming up); once a request has played it leaves the card, and a "Played today" line counts them. <b>Reject</b> removes a request at any stage, and removing a request from the line-up (skip, never play) also rejects it: rejected requests disappear and don't come back.</li>
+</ul>
+
+<h3>Private station</h3>
+<p>Turn on <i>Settings → Listeners → Private station</i> and only people with your private link can listen. The link is shown on the Status tab. Replace YOUR-ADDRESS with your public IP or DDNS name.
+After the first visit, the browser remembers the key. In media players use <code>http://YOUR-ADDRESS:${pp}/stream?key=…</code>. To cut off old links, change the <i>Private key</i> setting (or clear it and restart to get a new random one).</p>
+
+<h3>Stats</h3>
+<p>The <b>Stats</b> tab shows most-played artists, the genre and decade mix, the actual hit/deep-cut/new-release balance, likes, requests, and average listeners by hour, for the last day, week, month or year.</p>
+
+<h3>Backups</h3>
+<p>Every night (default 04:00) the database and settings are saved as a zip in the <code>backups</code> folder (or wherever you set in <i>Settings → Backups</i>; another drive is safest). The last 14 are kept. Use <b>Status → Back up now</b> before big changes.
+<b>To restore:</b> choose <i>Start menu → Vibe Radio → Stop station</i>, copy <code>station.db</code> and <code>settings.json</code> from the zip into the station's <code>data</code> folder (delete <code>station.db-wal</code> and <code>station.db-shm</code> if present), then choose <i>Start station</i>. Instructions are also inside each zip.</p>
+
+<h3>Using this admin page when you're away from home</h3>
+<p>Don't forward the admin port. Use <b>Tailscale</b> instead, a free app that securely links your devices:</p>
+<ol>
+  <li>Install Tailscale on this PC (tailscale.com/download) and sign in.</li>
+  <li>Install the Tailscale app on your phone and sign in with the same account.</li>
+  <li>In the Tailscale app, find this PC's Tailscale address (starts with <code>100.</code>).</li>
+  <li>On your phone, with Tailscale on, open <code>http://100.x.y.z:${ap}/</code>. It works from anywhere, and nobody else can reach it.</li>
+</ol>
+<p>Note: Tailscale addresses are allowed by the admin page automatically. If the page says "only available on your home network", make sure Tailscale is switched on on your phone.</p>
+
+<h3>Redesigning the public page</h3>
+<p>The public page is three files in the station folder: <code>web\\public\\index.html</code>, <code>style.css</code> and <code>app.js</code>. Edit them with any text editor; changes appear on the next page refresh.
+<code>web\\public\\THEMING.md</code> lists the data the page can use. To keep the original, copy the folder (e.g. to <code>web\\mytheme</code>), edit the copy, set <i>Settings → Stream → Public page folder</i> to <code>web/mytheme</code>, and restart.</p>
+
+<h3>Troubleshooting</h3>
+<ul>
+  <li>The log file is <code>data\\logs\\station.log</code> in the station folder.</li>
+  <li><b>0 tracks after scanning:</b> check the Music folders tab, and make sure the drive is connected.</li>
+  <li><b>"Failed to analyze" songs</b> are usually damaged files and are skipped. <i>Status → Retry failed analyses</i> tries them again.</li>
+  <li><b>Song list rebuilds:</b> the station keeps its song list in memory and rebuilds it in the background (after admin changes straight away; after new analysis or popularity results at most every 15 minutes). Music and the line-up never wait for a rebuild, and bans take effect immediately. The Status tab shows how long the last rebuild took; the log line "Song list built in … (reading the database … s)" shows where the time went.</li>
+  <li><b>Starting up:</b> the station keeps a copy of its song list, so after a restart music is back in a few seconds; the full list is then rebuilt in the background. The very first start (or the first after changing certain settings) reads the whole library and can take a minute or more on a big collection. The Status tab shows "Starting up" meanwhile. Scanning, analysis and lookups wait until music is playing.</li>
+  <li><b>Popularity lookups</b> run in two lanes: a fast Deezer lane gives every artist a popularity score soon, and a slower MusicBrainz lane (about one request a second, MusicBrainz's limit) adds genres and ListenBrainz rankings. If MusicBrainz says "slow down", that lane pauses a minute and the artist is tried again about 6 hours later. <b>"Network problem":</b> the station retries every 15 minutes by itself. If <b>ListenBrainz</b> is busy (empty replies, dropped connections), only ListenBrainz gets a 20-minute rest; Deezer lookups carry on, and the artists it missed are checked on ListenBrainz again about 6 hours later.</li>
+  <li><b>Freezes:</b> if the station stops answering or the music stops for about 30 seconds, it writes a <b>HANG REPORT</b> to the log showing what each part of the program was doing. Send that part of the log if you need help. Python crashes are written to <code>data\\logs\\crash.txt</code>.</li>
+  <li><b>Firewall "could not update":</b> run <code>VibeRadio-Setup.exe</code> again. Reinstalling is safe and keeps your settings and library.</li>
+  <li><b>Start completely fresh:</b> choose <i>Stop station</i>, delete the <code>data</code> folder in the Vibe Radio folder, then choose <i>Start station</i>. You'll see the folder setup screen again.</li>
+</ul>`;
+}
+
+load();
+setInterval(() => { if (!document.getElementById("tab-status").classList.contains("hidden")) load(); }, 5000);
+</script>
+<dialog id="genreDlg"><form method="dialog">
+  <h3 style="margin:0 0 6px" id="gdTitle">Set genre</h3>
+  <p class="muted" style="font-size:13px;margin:0 0 10px" id="gdInfo"></p>
+  <select id="gdSel" style="width:100%"></select>
+  <div class="row" style="justify-content:flex-end;gap:8px;margin-top:14px">
+    <button class="b" value="cancel">Cancel</button><button class="b primary" value="ok">Save</button></div>
+</form></dialog>
+</body>
+</html>
