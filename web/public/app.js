@@ -35,14 +35,49 @@
     navigator.mediaSession.setActionHandler("pause", stop);
     navigator.mediaSession.setActionHandler("stop", stop);
   }
-  function updateMediaSession(d) {
-    if (!("mediaSession" in navigator) || !d.now) return;
-    const abs = new URL(d.now.art, location.href).href;
+  // The phone (lock screen, CarPlay) gets ONE picture per song: the cover, with its real size and type,
+  // or the station logo when the song has none. (Offering both made iPhones always pick the bigger logo.)
+  const LOGO = { src: new URL("icon-512.png", location.href).href, sizes: "512x512", type: "image/png" };
+  let artFor = null;
+  function setMeta(n, station, art) {
     navigator.mediaSession.metadata = new MediaMetadata({
-      title: d.now.title || "", artist: d.now.artist || "", album: d.now.album || d.station,
-      artwork: [{ src: abs, sizes: "500x500" }, { src: new URL("icon-512.png", location.href).href, sizes: "512x512", type: "image/png" }],
+      title: n.title || "", artist: n.artist || "", album: n.album || station, artwork: [art],
     });
   }
+  async function imageSize(blob) {
+    try {
+      if (window.createImageBitmap) { const b = await createImageBitmap(blob); const s = [b.width, b.height]; b.close && b.close(); return s; }
+    } catch (e) { /* fall back to an <img> */ }
+    return await new Promise((ok) => {
+      const u = URL.createObjectURL(blob), im = new Image();
+      im.onload = () => { ok([im.naturalWidth, im.naturalHeight]); URL.revokeObjectURL(u); };
+      im.onerror = () => { ok(null); URL.revokeObjectURL(u); };
+      im.src = u;
+    });
+  }
+  async function updateMediaSession(d) {
+    if (!("mediaSession" in navigator) || !d.now) return;
+    const n = d.now, id = n.id;
+    artFor = id;
+    let art = LOGO;
+    try {
+      const abs = new URL(n.art, location.href).href;
+      const r = await fetch(abs);                       // download it first (then the phone gets it from the cache)
+      if (r.ok) {
+        const blob = await r.blob();
+        const size = blob.size ? await imageSize(blob) : null;
+        if (size && size[0] && size[1]) art = { src: abs, sizes: size[0] + "x" + size[1], type: blob.type || "image/jpeg" };
+      }
+    } catch (e) { /* no cover: the logo */ }
+    if (artFor !== id) return;                          // the song changed meanwhile
+    setMeta(n, d.station, art);
+  }
+
+  // iOS slows the page down when the phone is locked; the audio keeps playing, so check for a new song as it plays
+  let lastPoll = 0;
+  audio.addEventListener("timeupdate", () => { if (playing && Date.now() - lastPoll > 5000) poll(); });
+  audio.addEventListener("playing", () => poll());
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
 
   // ---------- likes
   $("like").addEventListener("click", async () => {
@@ -146,6 +181,7 @@
   }
 
   async function poll() {
+    lastPoll = Date.now();
     try {
       const r = await fetch("/api/nowplaying", { cache: "no-store" });
       if (r.ok) render(await r.json());

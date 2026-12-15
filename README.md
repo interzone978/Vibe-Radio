@@ -18,7 +18,7 @@ It also has:
 - **Holiday music** plays only in season.
 - **Scheduled shows** (e.g. "Blues Hour, Sundays 8–9 pm") and optional **time-of-day moods**.
 - **Station ID clips** between songs. If the folder is empty, songs just keep playing.
-- **For listeners:** "up next", a like button, optional song requests, phone lock-screen controls, and "Add to Home Screen".
+- **For listeners:** "up next", a like button, optional song requests, phone lock-screen and CarPlay / car display controls with the song's cover (the station logo when a song has none), and "Add to Home Screen".
 - An optional **private station** link, a **Stats** tab, **nightly backups**, and cover art fetched online when an album has none.
 
 Every feature can be switched on or off in the admin page's **Settings**. The **Help** tab explains each one.

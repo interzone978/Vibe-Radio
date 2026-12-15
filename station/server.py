@@ -1125,9 +1125,13 @@ class AdminHandler(BaseHandler):
             "mix": dict(mix) if mix else {},
             "top_artists": q("""SELECT t.artist, COUNT(*) n FROM plays p JOIN tracks t ON t.id=p.track_id
                                 WHERE p.started>=? GROUP BY t.artist_key ORDER BY n DESC LIMIT 15""", since),
-            "genres": q("""SELECT COALESCE(NULLIF(t.genre_family,''), a.genre_family, 'unknown') genre, COUNT(*) n
+            # same order as the song picker: album genre you set, artist genre you set, the song's tag, the artist's.
+            # (Grouped by position: "genre" alone would group by the raw tag column of the same name.)
+            "genres": q("""SELECT COALESCE(NULLIF(ag.family,''), NULLIF(a.genre_override,''), NULLIF(t.genre_family,''),
+                                           NULLIF(a.genre_family,''), 'unknown') AS fam, COUNT(*) n
                            FROM plays p JOIN tracks t ON t.id=p.track_id LEFT JOIN artists a ON a.artist_key=t.artist_key
-                           WHERE p.started>=? GROUP BY genre ORDER BY n DESC""", since),
+                                        LEFT JOIN album_genres ag ON ag.album_key=t.album_key
+                           WHERE p.started>=? GROUP BY 1 ORDER BY n DESC""", since),
             "decades": q("""SELECT (t.year/10)*10 decade, COUNT(*) n FROM plays p JOIN tracks t ON t.id=p.track_id
                             WHERE p.started>=? AND t.year IS NOT NULL GROUP BY decade ORDER BY decade""", since),
             "liked": q("""SELECT t.artist, t.title, COUNT(*) n FROM likes l JOIN tracks t ON t.id=l.track_id

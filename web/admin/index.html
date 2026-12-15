@@ -1229,7 +1229,7 @@ async function loadStats() {
     ${stat("songs played", n(d.plays))}${stat("hits", pct(m.hits))}${stat("deeper cuts", pct(m.deep))}
     ${stat("popularity unknown", pct(m.unknown))}${stat("new releases", pct(m.new_releases))}${stat("peak listeners", n(d.peak_listeners))}</div></div>
   <div class="card"><h2>Most played artists</h2>${bars(d.top_artists, (r) => r.artist, (r) => r.n)}</div>
-  <div class="card"><h2>Genre mix</h2>${bars(d.genres, (r) => r.genre, (r) => r.n)}</div>
+  <div class="card"><h2>Genre mix</h2>${bars(d.genres, (r) => r.fam, (r) => r.n)}</div>
   <div class="card"><h2>Decades</h2>${bars(d.decades, (r) => r.decade + "s", (r) => r.n)}</div>
   <div class="card"><h2>Average listeners by hour of day</h2>${bars(hours, (r) => String(r.hour).padStart(2, "0") + ":00", (r) => r.avg)}</div>
   <div class="card"><h2>Most liked songs</h2>${bars(d.liked, (r) => r.artist + " – " + r.title, (r) => r.n)}</div>
