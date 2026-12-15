@@ -31,6 +31,11 @@ EXTRA_COLUMNS = [
     ("artists", "dz_top", "TEXT", False),             # Deezer top songs (JSON list, most popular first)
     ("artists", "lb_top", "TEXT", False),             # ListenBrainz top songs
     ("artists", "dz_checked", "REAL", False),         # when the Deezer lane last looked this artist up
+    ("artists", "id_source", "TEXT", False),          # 'import' = MusicBrainz ID imported from another app's database
+    ("artists", "lb_tags_checked", "REAL", False),    # when genre tags were last fetched (in batches) from ListenBrainz
+    ("artists", "plex_styles", "TEXT", False),        # Plex genres + styles for the artist and its albums ('; '-separated)
+    ("artists", "plex_similar", "TEXT", False),       # Plex's similar artists (artist keys, '|'-separated)
+    ("tracks", "plex_count", "INTEGER", False),       # Plex's play/listener count for the track (popularity)
     ("pairs", "ts", "REAL", False),
 ]
 
@@ -88,6 +93,8 @@ CREATE TABLE IF NOT EXISTS listener_counts (ts REAL, listeners INTEGER);
 CREATE TABLE IF NOT EXISTS album_bans (album_key TEXT PRIMARY KEY, label TEXT, ts REAL);
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS album_genres (album_key TEXT PRIMARY KEY, family TEXT, label TEXT);
+CREATE TABLE IF NOT EXISTS album_plex (album_key TEXT PRIMARY KEY, styles TEXT, types TEXT);
+CREATE TABLE IF NOT EXISTS album_live_ok (album_key TEXT PRIMARY KEY, label TEXT);
 -- every candidate the connected-track finder has listened to (so it isn't checked again)
 CREATE TABLE IF NOT EXISTS pair_checks (first_id INTEGER, second_id INTEGER, ok INTEGER, score REAL, ts REAL,
                                         PRIMARY KEY (first_id, second_id));
@@ -148,6 +155,8 @@ def init():
     if not get_meta(conn, "pop_lanes"):
         conn.execute("UPDATE artists SET dz_checked = pop_checked WHERE pop_checked IS NOT NULL AND dz_checked IS NULL")
         set_meta(conn, "pop_lanes", "1")
+    if not get_meta(conn, "first_scan_done") and conn.execute("SELECT 1 FROM tracks LIMIT 1").fetchone():
+        set_meta(conn, "first_scan_done", "1")      # an existing library: its first scan happened long ago
     # a request that was in the line-up when the station stopped goes back to waiting for its turn
     conn.execute("UPDATE requests SET status='approved' WHERE status='lined_up'")
     # 1.0.5: automatically detected connected tracks were far too eager. Clear them out; pairs you
@@ -160,6 +169,39 @@ def init():
         if n:
             log.info("Connected tracks: cleared %d automatically detected pairs (pairs you made yourself are kept)", n)
     conn.commit()
+
+
+def upgrade_genres_v2():
+    """1.0.9: genre tags are now read one tag at a time (most-voted first), and more tags are known.
+    Re-sort every stored genre once. Runs in the background, in small steps."""
+    conn = connect()
+    if get_meta(conn, "genre_map_v2"):
+        return
+    from textutil import genre_family
+    log.info("Updating genre groups for the new genre map (one-time, in the background)…")
+    arts = conn.execute("SELECT artist_key, mb_tags FROM artists WHERE COALESCE(mb_tags,'') != ''").fetchall()
+    fam = {r["artist_key"]: genre_family(r["mb_tags"]) for r in arts}
+    fam = {k: ("" if v == "other" else v) for k, v in fam.items()}
+    items = list(fam.items())
+    for i in range(0, len(items), 2000):
+        part = items[i:i + 2000]
+        write(lambda c, part=part: c.executemany("UPDATE artists SET genre_family=? WHERE artist_key=?",
+                                                  [(v, k) for k, v in part]))
+    last = 0
+    while True:
+        rows = conn.execute("SELECT id, genre, artist_key FROM tracks WHERE id > ? ORDER BY id LIMIT 5000", (last,)).fetchall()
+        if not rows:
+            break
+        last = rows[-1]["id"]
+        upd = []
+        for r in rows:
+            g = genre_family(r["genre"] or "")
+            if not g or g == "other":
+                g = fam.get(r["artist_key"], "") or (g or "")
+            upd.append((g, r["id"]))
+        write(lambda c, upd=upd: c.executemany("UPDATE tracks SET genre_family=? WHERE id=?", upd))
+    write(lambda c: set_meta(c, "genre_map_v2", "1"))
+    log.info("Genre groups updated")
 
 
 def get_meta(conn, k):
@@ -176,14 +218,24 @@ def _busy(e):
     return "locked" in m or "busy" in m
 
 
+_last_dump = 0.0
+
+
 def write(fn, tries=8):
     """Run fn(conn) as ONE short transaction and commit, retrying if the database is busy.
     Every change goes through quick bursts like this, so nothing holds the database for long."""
+    global _last_dump
     conn = connect()
     for i in range(tries):
         try:
+            t0 = time.time()
             result = fn(conn)
             conn.commit()
+            held = time.time() - t0
+            if held > 10:
+                # nothing should hold the database this long: say who did, so it can be fixed
+                log.warning("SLOW DATABASE WRITE: %s held the database for %.0f s (%s)",
+                            threading.current_thread().name, held, getattr(fn, "__qualname__", "?"))
             return result
         except sqlite3.OperationalError as e:
             try:
@@ -192,6 +244,14 @@ def write(fn, tries=8):
                 pass
             if not _busy(e) or i == tries - 1:
                 raise
+            if i == 1 and time.time() - _last_dump > 600:
+                _last_dump = time.time()
+                # waited a minute already: show what every part of the station is doing (who holds the database)
+                try:
+                    import watchdog
+                    watchdog.report("%s has waited over a minute for the database" % threading.current_thread().name)
+                except Exception:
+                    pass
             time.sleep(min(5.0, 0.5 * (i + 1)))
 
 

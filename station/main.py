@@ -24,13 +24,15 @@ import watchdog  # noqa: E402
 from analyzer import AnalysisManager  # noqa: E402
 from art import ArtStore  # noqa: E402
 from backup import Backups  # noqa: E402
-from config import DATA_DIR, LOG_DIR, Settings  # noqa: E402
+from config import BASE_DIR, DATA_DIR, LOG_DIR, Settings  # noqa: E402
 from mixer import Broadcaster, Mixer  # noqa: E402
 from picker import Picker  # noqa: E402
 from popularity import PopularityManager  # noqa: E402
+import plexsonic  # noqa: E402
 from server import AdminHandler, PublicHandler, make_server  # noqa: E402
 
 RESTART_EXIT_CODE = 3
+STOP_EXIT_CODE = 4
 log = logging.getLogger("station")
 
 
@@ -112,11 +114,20 @@ class App:
         self.picker.on_fresh_list = lambda: self.mixer.replan(0)
         self.analyzer = AnalysisManager(self.settings, should_pause=self._full_scan_running)
         self.popularity = PopularityManager(self.settings, on_update=lambda: self.picker.request_reload(background=True))
+        self.plex = plexsonic.PlexSonic(self.settings, on_update=self.picker.request_reload)
+        self.popularity.plex_ready = self.plex.info_ready
+        # Plex's information waits only for a NEW install's first scan (nothing to match until then)
+        self.plex.busy = lambda: self._full_scan_running() and not db.get_meta(db.connect(), "first_scan_done")
+        self.plex.on_info = self._after_plex_info
         self.backups = Backups(self.settings)
 
     # called from admin page
     def on_settings_changed(self, keys=()):
         self.picker.request_reload()
+        if any(str(k).startswith("plex_") for k in keys):
+            self.plex._sig = None          # read Plex's files again with the new settings
+            self.plex._info_due = True
+            self.plex.wake.set()
         # settings change what gets picked: re-plan the line-up so it reflects them right away
         threading.Thread(target=self.mixer.replan, args=(0,), daemon=True).start()
         if LIBRARY_KEYS & set(keys):
@@ -132,6 +143,11 @@ class App:
         self._rescan.set()
         where = folder or "all music folders"
         return {"ok": True, "message": "Rescan of %s queued%s." % (where, " (re-reading all tags)" if reread else "")}
+
+    def stop_station(self):
+        log.info("Stop requested from admin page: the station stays off until it's started again")
+        self.exit_code = STOP_EXIT_CODE
+        self.stop_event.set()
 
     def restart(self):
         log.info("Restart requested from admin page")
@@ -175,13 +191,31 @@ class App:
             res = scanner.scan(self.settings, progress=progress, stop_event=self.stop_event,
                                only_folder=folder, force_tags=reread)
             self.scan_state["last_result"] = res
+            if not folder and not self.stop_event.is_set():
+                try:
+                    db.write(lambda c: db.set_meta(c, "first_scan_done", "1"))
+                except Exception:
+                    pass
             if res.get("added") or res.get("updated") or res.get("missing") or res.get("remapped"):
                 self.picker.request_reload()
                 self.analyzer.poke()
                 self.popularity.poke()
+                if res.get("added") or res.get("updated"):
+                    self.plex.library_changed()
         except Exception:
             log.exception("Scan failed")
         self.scan_state.update(running=False, last=time.time(), progress=None, folder="")
+
+    def _after_plex_info(self):
+        """Plex's play counts are in: score those artists' songs again (in the background)."""
+        def run():
+            keys = [r[0] for r in db.connect().execute(
+                "SELECT DISTINCT artist_key FROM tracks WHERE plex_count IS NOT NULL AND missing=0")]
+            log.info("Updating popularity from Plex for %d artists…", len(keys))
+            self.popularity.rescore_many(keys)
+            self.picker.request_reload()
+            log.info("Popularity from Plex updated")
+        threading.Thread(target=run, name="plex-popularity", daemon=True).start()
 
     def on_air(self):
         return bool(self.mixer.timeline)
@@ -234,6 +268,7 @@ class App:
         "with_popularity": "SELECT COUNT(*) FROM artists WHERE pop_has_data=1",
         "artists_checked": "SELECT COUNT(*) FROM artists WHERE pop_checked IS NOT NULL",
         "artists_deezer": "SELECT COUNT(*) FROM artists WHERE dz_checked IS NOT NULL",
+        "artists_lb_genres": "SELECT COUNT(*) FROM artists WHERE lb_tags_checked IS NOT NULL AND COALESCE(mb_tags,'') != ''",
         "banned_artists": "SELECT COUNT(*) FROM artists WHERE banned=1",
         "banned_albums": "SELECT COUNT(*) FROM album_bans",
         "connected_pairs": "SELECT COUNT(*) FROM pairs WHERE enabled=1",
@@ -311,7 +346,12 @@ class App:
 
     def run(self):
         s = self.settings
-        log.info("Starting %s", s["station_name"])
+        try:
+            with open(os.path.join(BASE_DIR, "VERSION")) as f:
+                version = f.read().strip()
+        except OSError:
+            version = "?"
+        log.info("Starting %s (Vibe Radio %s)", s["station_name"], version)
         if not s["setup_complete"]:
             log.warning("First-run setup not finished: open the admin page to choose your music folders.")
         self.firewall_state = netutil.sync_firewall(s["public_port"], s["admin_port"])
@@ -335,6 +375,12 @@ class App:
         # 3. everything else, once music is playing
         def later():
             self.wait_until_on_air()
+            try:
+                db.upgrade_genres_v2()          # one-time re-sort of stored genres (1.0.9)
+            except Exception:
+                log.exception("Updating genre groups")
+            self.picker.request_reload()
+            threading.Thread(target=self.plex.loop, args=(self.stop_event,), name="plex", daemon=True).start()
             self.analyzer.start()
             self.popularity.start()
         threading.Thread(target=later, name="start-later", daemon=True).start()

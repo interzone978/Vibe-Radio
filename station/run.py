@@ -19,6 +19,8 @@ def main():
         if code == 3:          # restart requested
             fast_failures = 0
             continue
+        if code == 4:          # stop requested from the admin page: don't start again
+            return
         if time.time() - t0 < 60:
             fast_failures += 1
         else:

@@ -57,14 +57,15 @@ def title_key(title, loose=False):
 # Ordered: first match wins. Checked against lowercased genre text / tags.
 GENRE_FAMILIES = [
     ("metal", ["metal", "grindcore", "thrash", "doom", "sludge", "djent", "metalcore", "nwobhm", "deathcore"]),
-    ("noise/industrial", ["noise", "industrial", "no wave", "power electronics", "ebm"]),
-    ("punk", ["punk", "hardcore", "emo", "oi!", "riot grrrl", "screamo"]),
+    ("noise/industrial", ["noise", "industrial", "no wave", "power electronics", "ebm", "pigfuck", "harsh"]),
+    ("punk", ["punk", "hardcore", "emo", "oi!", "riot grrrl", "screamo", "goth", "deathrock", "death rock", "crust", "d-beat"]),
     ("blues", ["blues", "boogie"]),
     ("jazz", ["jazz", "bebop", "bop", "swing", "big band", "fusion", "dixieland"]),
     ("hip hop", ["hip hop", "hip-hop", "hiphop", "rap", "trap", "grime", "boom bap"]),
     ("soul/funk", ["soul", "r&b", "rnb", "rhythm and blues", "funk", "motown", "disco", "gospel", "doo wop", "doo-wop"]),
     ("electronic", ["electronic", "electronica", "techno", "house", "ambient", "idm", "trance", "drum and bass", "dnb",
-                    "jungle", "dubstep", "synth", "electro", "trip hop", "trip-hop", "downtempo", "breakbeat", "edm", "krautrock"]),
+                    "jungle", "dubstep", "synth", "electro", "trip hop", "trip-hop", "downtempo", "breakbeat", "edm", "krautrock",
+                    "darkwave", "coldwave", "minimal wave", "new beat"]),
     ("reggae/ska", ["reggae", "ska", "dub", "dancehall", "rocksteady"]),
     ("country/folk", ["country", "folk", "bluegrass", "americana", "singer-songwriter", "singer/songwriter", "honky", "outlaw", "cajun"]),
     ("classical", ["classical", "opera", "baroque", "orchestral", "symphon", "chamber", "romantic era", "contemporary classical"]),
@@ -81,7 +82,7 @@ FAMILY_NAMES = [f for f, _ in GENRE_FAMILIES] + ["other"]
 # group happens over two or three songs instead of one (how strictly: the "Genre jump size" setting).
 _NEAR = {
     "rock": ["punk", "metal", "pop", "blues", "country/folk", "noise/industrial"],
-    "punk": ["rock", "metal", "noise/industrial", "reggae/ska"],
+    "punk": ["rock", "metal", "noise/industrial"],
     "metal": ["rock", "punk", "noise/industrial"],
     "noise/industrial": ["punk", "metal", "rock", "electronic"],
     "blues": ["rock", "soul/funk", "jazz", "country/folk"],
@@ -89,7 +90,7 @@ _NEAR = {
     "soul/funk": ["blues", "jazz", "hip hop", "pop", "reggae/ska"],
     "hip hop": ["soul/funk", "electronic", "reggae/ska"],
     "electronic": ["noise/industrial", "hip hop", "pop", "soundtrack", "reggae/ska"],
-    "reggae/ska": ["punk", "soul/funk", "hip hop", "latin/world", "electronic"],
+    "reggae/ska": ["soul/funk", "hip hop", "latin/world", "electronic"],   # ska-punk bands connect through shared tags
     "country/folk": ["rock", "blues", "pop", "latin/world"],
     "classical": ["soundtrack", "jazz"],
     "soundtrack": ["classical", "electronic", "jazz", "pop"],
@@ -119,11 +120,59 @@ def genre_family(text):
         t = _ID3V1.get(int(m.group(1)), "")
     if t.strip() in ("", "other", "unknown", "misc", "genre"):
         return ""
-    for fam, words in GENRE_FAMILIES:
-        for w in words:
-            if w in t:
-                return fam
+    # several tags (most-voted first): the first one that maps decides.
+    # Names like "Pop/Rock" or "Punk/New Wave" (Plex / AllMusic) are looked up whole first.
+    for whole in [x.strip() for x in re.split(r"[,;|]", t) if x.strip()] or [t]:
+        if whole in _SPECIAL:
+            return _SPECIAL[whole]
+        for tag in [x.strip() for x in whole.split("/") if x.strip()] or [whole]:
+            if tag in _SPECIAL:
+                return _SPECIAL[tag]
+            for fam, words in GENRE_FAMILIES:
+                for w in words:
+                    if w in tag:
+                        return fam
     return "other"
+
+
+# tags whose words would otherwise land in the wrong group
+_SPECIAL = {"noise pop": "rock", "post-rock": "rock", "post rock": "rock", "math rock": "rock", "dream pop": "pop",
+            "art punk": "punk", "garage punk": "punk", "egg punk": "punk", "synth-punk": "punk", "synthpunk": "punk",
+            "new wave": "rock", "power pop": "rock", "jangle pop": "rock", "industrial metal": "metal", "noise rock": "noise/industrial",
+            "western swing": "country/folk", "jazz-funk": "soul/funk", "acid jazz": "jazz", "ska punk": "punk", "dub techno": "electronic",
+            # Plex / AllMusic genre names
+            "pop/rock": "rock", "punk/new wave": "punk", "alternative/indie rock": "rock", "alternative pop/rock": "rock",
+            "r&b": "soul/funk", "rap": "hip hop", "stage & screen": "soundtrack", "international": "latin/world",
+            "vocal": "pop", "easy listening": "pop", "new age": "electronic", "avant-garde": "noise/industrial",
+            "religious": "soul/funk", "comedy/spoken": "other", "holiday": "other", "children's": "pop",
+            "heavy metal": "metal", "hard rock": "rock", "american punk": "punk", "british punk": "punk",
+            "hardcore punk": "punk", "post-hardcore": "punk", "american underground": "rock", "indie rock": "rock",
+            "college rock": "rock", "noise-rock": "noise/industrial", "no wave": "noise/industrial"}
+
+# Plex / AllMusic top-level genres: fine for the broad groups, too broad to count as a shared detailed tag
+UMBRELLA_GENRES = {"pop/rock", "rap", "r&b", "electronic", "jazz", "blues", "country", "folk", "classical", "latin",
+                   "reggae", "international", "vocal", "easy listening", "new age", "avant-garde", "stage & screen",
+                   "religious", "comedy/spoken", "holiday", "children's", "rock", "pop", "soundtrack", "world"}
+
+_TAG_JUNK = {"seen live", "favorites", "favourite", "albums i own", "under 2000 listeners", "spotify", "usa", "uk", "american",
+             "british", "male vocalists", "female vocalists", "other", "unknown", "misc", "genre", "music"}
+
+
+def tag_items(text, keep_slash=False):
+    """Detailed genre tags from free text ('Post-Punk, noise rock;Garage'): [(normalized, label), ...].
+    keep_slash: names like 'Punk/New Wave' (Plex / AllMusic) are one tag, not two."""
+    out = []
+    for raw in re.split(r"[,;|]" if keep_slash else r"[,;/|]", (text or "").lower()):
+        label = raw.strip()
+        x = re.sub(r"[^a-z0-9&!]+", " ", label).strip()
+        if len(x) < 2 or x in _TAG_JUNK or x.isdigit():
+            continue
+        out.append((x.replace(" ", ""), label))   # 'post punk' and 'post-punk' are the same tag
+    return out
+
+
+def tag_tokens(text):
+    return {n for n, _ in tag_items(text)}
 
 
 def parse_year(s):

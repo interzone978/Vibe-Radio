@@ -31,8 +31,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import db
 import netutil
+import mbimport
+import plexsonic
+from picker import LIVE_RX
 import pairs
-from config import BASE_DIR, SCHEMA
+from config import BASE_DIR, DATA_DIR, SCHEMA
 from picker import DAY_NAMES, holiday_in_season
 from textutil import FAMILY_NAMES, genre_family
 
@@ -48,6 +51,13 @@ def _track_json(t):
     return {"id": t["id"], "artist": t["artist"], "title": t["title"], "album": t["album"], "year": t["year"],
             "duration": round(t.get("duration") or 0), "started": t.get("started"), "art": "/api/art/%d" % t["id"],
             "is_new": bool(t.get("is_new"))}
+
+
+def app_settings_plex_info(app):
+    try:
+        return bool(app.settings["plex_info_enabled"])
+    except Exception:
+        return True
 
 
 class RateLimit:
@@ -119,7 +129,8 @@ class BaseHandler(BaseHTTPRequestHandler):
             ctype = "application/manifest+json"
         if ctype.startswith("text/") or ctype in ("application/javascript", "application/json", "application/manifest+json"):
             ctype += "; charset=utf-8"
-        self.send_bytes(data, ctype)
+        # pages and scripts are never kept by the browser, so an update shows straight away
+        self.send_bytes(data, ctype, cache="no-store" if ctype.startswith(("text/html", "application/javascript", "text/css")) else "no-cache")
 
     def read_json(self, limit=100_000):
         n = int(self.headers.get("Content-Length") or 0)
@@ -429,6 +440,8 @@ class AdminHandler(BaseHandler):
                                    "genres": FAMILY_NAMES, "days": DAY_NAMES,
                                    "active": self.app.picker.active_show()},
             "/api/stats": lambda: self.stats(int(q1("days", "7") or 7)),
+            "/api/styles": lambda: {"styles": self.app.picker.styles()},
+            "/api/shows/size": lambda: self.show_size(q1("kind"), q1("value")),
             "/api/backups": lambda: {"backups": self.app.backups.list(), "state": self.app.backups.state,
                                      "folder": self.app.backups.folder()},
         }
@@ -452,6 +465,10 @@ class AdminHandler(BaseHandler):
     def _do_post(self):
         if not self._allowed():
             return
+        if urllib.parse.urlparse(self.path).path == "/api/import_mbids":
+            return self.import_mbids()
+        if urllib.parse.urlparse(self.path).path == "/api/plex/upload":
+            return self.plex_upload()
         body = self.read_json(1_000_000)
         if body is None:
             return self.send_json({"error": "bad json"}, 400)
@@ -517,10 +534,26 @@ class AdminHandler(BaseHandler):
                 app.mixer.lineup_remove(album_key=key)
             return ok(message=("The album %s will never play." if banned else "The album %s can play again.") % label,
                       album_key=key, label=label)
+        if p == "/api/live_ok":
+            key = body.get("album_key")
+            if not key:
+                return self.send_json({"ok": False, "message": "Couldn't find that album."})
+            label = body.get("label") or self._album_label(key)
+            allow = bool(body.get("allow", True))
+            if allow:
+                db.write(lambda c: c.execute("INSERT OR REPLACE INTO album_live_ok (album_key, label) VALUES (?,?)", (key, label)))
+            else:
+                db.write(lambda c: c.execute("DELETE FROM album_live_ok WHERE album_key=?", (key,)))
+            app.picker.allow_live(key, allow)
+            return ok(message=("The live album %s now plays as often as studio albums." if allow
+                               else "The album %s follows the Live albums setting again.") % label)
         if p == "/api/boost":
             return self.set_boost(body)
         if p == "/api/pair":
             return self.set_pair(body)
+        if p == "/api/plex/read":
+            threading.Thread(target=app.plex.run_once, kwargs={"force": True}, name="plex-read", daemon=True).start()
+            return ok(message="Reading Plex's sound fingerprints in the background (about a minute).")
         if p == "/api/genre":
             return self.set_genre(body)
         if p == "/api/pairs/find":
@@ -545,6 +578,18 @@ class AdminHandler(BaseHandler):
             app.picker.enqueue(int(body["id"]))
             app.mixer.replan(0)
             return ok(message='Lined up: "%s" by %s plays after the song that\'s already starting.' % (r["title"], r["artist"]) if r else "Lined up.")
+        if p == "/api/lineup/insert":
+            tid = int(body["id"])
+            r = conn.execute("SELECT artist, title FROM tracks WHERE id=? AND missing=0", (tid,)).fetchone()
+            if not r:
+                return self.send_json({"ok": False, "message": "That song isn't available."})
+            pos = app.mixer.insert_at(tid, body.get("position", 0))
+            where = "next" if pos == 1 else "as song %d of the line-up" % pos
+            return ok(message='"%s" by %s plays %s.' % (r["title"], r["artist"], where))
+        if p == "/api/stop":
+            self.send_json({"ok": True})
+            threading.Timer(0.5, app.stop_station).start()
+            return
         if p == "/api/lineup/skip":
             return ok(message=app.mixer.lineup_remove(track_id=int(body["id"])))
         if p == "/api/requests/decide":
@@ -651,11 +696,11 @@ class AdminHandler(BaseHandler):
             "now": full(cur), "next": full(nxt), "lineup": lineup, "recent": [_track_json(r) for r in recent[:30]],
             "listeners": app.broadcaster.count(), "peak_today": self._peak_today(),
             "library": app.counts,
-            "songlist": app.picker.state, "on_air": app.on_air(), "pairs_job": app.pairs_job,
+            "songlist": app.picker.state, "on_air": app.on_air(), "pairs_job": app.pairs_job, "plex": app.plex.state, "mb_min_songs": app.settings["mb_min_songs"],
             "scan": app.scan_state, "analysis": app.analyzer.state, "popularity": app.popularity.state,
             "backup": app.backups.state,
             "uptime": round(time.time() - app.started), "restart_needed": s.restart_needed(),
-            "setup_complete": s["setup_complete"], "firewall": app.firewall_state,
+            "setup_complete": s["setup_complete"], "firewall": app.firewall_state, "plex_found": (plexsonic.find_plex_folder(s["plex_data_folder"].strip()) if not s["setup_complete"] else None),
             "lan_ip": netutil.lan_ip(), "public_port": s["public_port"], "admin_port": s["admin_port"],
             "running_ports": app.running_ports,
             "show": show["name"] if show else None, "mood": mood,
@@ -819,8 +864,11 @@ class AdminHandler(BaseHandler):
         rows = conn.execute("""
             SELECT t.album_key, MIN(t.album) album, MIN(t.year) year, COUNT(*) tracks,
                    MIN(COALESCE(NULLIF(t.albumartist,''), t.artist)) album_artist,
-                   (abn.album_key IS NOT NULL) banned, COALESCE(ab.boost,1) boost, ag.family genre_set
+                   (abn.album_key IS NOT NULL) banned, COALESCE(ab.boost,1) boost, ag.family genre_set,
+                   MIN(COALESCE(ap.types,'')) album_types, (alo.album_key IS NOT NULL) live_ok
             FROM tracks t LEFT JOIN album_bans abn ON abn.album_key=t.album_key
+                          LEFT JOIN album_plex ap ON ap.album_key=t.album_key
+                          LEFT JOIN album_live_ok alo ON alo.album_key=t.album_key
                           LEFT JOIN album_boosts ab ON ab.album_key=t.album_key
                           LEFT JOIN album_genres ag ON ag.album_key=t.album_key
             WHERE t.missing=0 AND t.artist_key=? GROUP BY t.album_key ORDER BY MIN(t.year), MIN(t.album)""", (akey,)).fetchall()
@@ -830,8 +878,12 @@ class AdminHandler(BaseHandler):
                                  AND COALESCE(genre_family,'') != '' GROUP BY 1, 2""", (akey,)):
             fams.setdefault(r["album_key"], {})[r["genre_family"]] = r["n"]
         out = []
+        use_plex = app_settings_plex_info(self.app)
         for r in rows:
             d = dict(r)
+            d["live"] = bool(LIVE_RX.search(r["album"] or "")) or (
+                use_plex and "live" in [x.strip() for x in (r["album_types"] or "").lower().split(";")])
+            d.pop("album_types", None)
             if r["genre_set"]:
                 d["genre"], d["source"] = r["genre_set"], "set by you"
             elif artist["source"] == "set by you":
@@ -867,6 +919,71 @@ class AdminHandler(BaseHandler):
         self.app.mixer.replan(0)
         msg = ("%s now counts as %s." % (what, fam)) if fam else ("%s is back to its automatic genre." % what)
         return self.send_json({"ok": True, "message": msg[0].upper() + msg[1:]})
+
+    def plex_upload(self):
+        """Plex on another computer: one of its three files, uploaded from the admin page."""
+        name = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("name", [""])[0]
+        allowed = {"track.tree": "Track.tree", "mapping.db": "Mapping.db", plexsonic.LIB_DB.lower(): plexsonic.LIB_DB}
+        if name.lower() not in allowed:
+            return self.send_json({"ok": False, "message": "Expected Track.tree, Mapping.db or %s." % plexsonic.LIB_DB}, 400)
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > 20_000_000_000:
+            return self.send_json({"ok": False, "message": "No file, or the file is too big."}, 400)
+        os.makedirs(plexsonic.UPLOAD_DIR, exist_ok=True)
+        dest = os.path.join(plexsonic.UPLOAD_DIR, allowed[name.lower()])
+        tmp = dest + ".part"
+        with open(tmp, "wb") as f:
+            left = n
+            while left > 0:
+                chunk = self.rfile.read(min(1 << 20, left))
+                if not chunk:
+                    break
+                f.write(chunk)
+                left -= len(chunk)
+        if left:
+            os.remove(tmp)
+            return self.send_json({"ok": False, "message": "The upload was cut off; please try again."})
+        os.replace(tmp, dest)
+        have = [x for x in allowed.values() if os.path.isfile(os.path.join(plexsonic.UPLOAD_DIR, x))]
+        missing = [x for x in allowed.values() if x not in have]
+        msg = "Saved %s." % allowed[name.lower()]
+        if plexsonic.LIB_DB not in have:
+            msg += " Still needed: %s (and Track.tree + Mapping.db for the sound fingerprints)." % plexsonic.LIB_DB
+        elif not self.app.settings["plex_use_uploaded"]:
+            msg += " Turn on Settings → Plex → \"Plex is on another computer\" to use them."
+        else:
+            threading.Thread(target=self.app.plex.run_once, kwargs={"force": True}, name="plex-read", daemon=True).start()
+            msg += " Reading Plex's files now." + (" (Add %s for the sound fingerprints.)" % " and ".join(missing) if missing else "")
+        return self.send_json({"ok": True, "message": msg})
+
+    def import_mbids(self):
+        """The admin page uploads another program's database file; only its artist IDs are used."""
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > 2_000_000_000:
+            return self.send_json({"ok": False, "message": "No file, or the file is too big."}, 400)
+        tmp = os.path.join(DATA_DIR, "import-%d.tmp" % os.getpid())
+        try:
+            with open(tmp, "wb") as f:
+                left = n
+                while left > 0:
+                    chunk = self.rfile.read(min(1 << 20, left))
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    left -= len(chunk)
+            try:
+                r = mbimport.import_mbids(tmp)
+            except ValueError as e:
+                return self.send_json({"ok": False, "message": str(e)})
+        finally:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        self.app.popularity.poke()
+        msg = ("Matched %(matched)d of your artists: %(new)d new MusicBrainz IDs, %(corrected)d corrected, %(same)d already right. "
+               "Genres and ListenBrainz rankings for them are being fetched in the background." % r)
+        return self.send_json({"ok": True, "message": msg, "summary": r})
 
     def banned_lists(self):
         """Banned artists, banned albums, and songs banned one at a time: three short lists."""
@@ -962,11 +1079,22 @@ class AdminHandler(BaseHandler):
         self.send_json({"ok": True, "message": "Connected: these two tracks will always play back to back." if body.get("enabled", True)
                         else "Disconnected: these tracks can play separately."})
 
+    def show_size(self, kind, value):
+        r = self.app.picker.show_size(kind, value) if kind and value else None
+        if r is None:
+            return {"artists": None, "songs": None}
+        artists, songs = r
+        hours = self.app.settings["artist_cooldown_hours"]
+        # about 15 songs an hour; with the artist break, each artist can play about once every `hours`
+        verdict = ("plenty" if artists >= 30 else "enough for about an hour" if artists >= 15 else
+                   "too few for a full hour: the show will mix in other music" if artists else "nothing matches yet")
+        return {"artists": artists, "songs": songs, "verdict": verdict, "cooldown_hours": hours}
+
     def save_show(self, body):
         conn = db.connect()
         days = ",".join(str(int(d)) for d in body.get("days", []) if str(d).isdigit() and 0 <= int(d) <= 6)
         vals = (str(body.get("name") or "Show")[:60], days, str(body.get("start") or "20:00"), str(body.get("end") or "21:00"),
-                body.get("kind") if body.get("kind") in ("genre", "decade", "folder", "artist") else "genre",
+                body.get("kind") if body.get("kind") in ("genre", "decade", "year", "folder", "artist", "style") else "genre",
                 str(body.get("value") or ""), max(0.0, min(1.0, float(body.get("share", 0.8)))),
                 1 if body.get("enabled", True) else 0)
         if body.get("id"):

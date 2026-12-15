@@ -274,9 +274,14 @@ def apply_collaborations():
             last_log = time.time()
             log.info("Collaborations: %d of %d credits updated", min(i + 100, len(changes)), len(changes))
 
+    # Read first, OUTSIDE the write lock (on a busy disk this read can take minutes), then save quickly.
+    have = {r[0] for r in conn.execute("SELECT artist_key FROM artists")}
+    add = [(r[0], r[1]) for r in conn.execute(
+        "SELECT artist_key, MIN(artist) FROM tracks WHERE artist_key != '' GROUP BY artist_key") if r[0] not in have]
+
     def names(c):
-        c.execute("""INSERT OR IGNORE INTO artists (artist_key, name)
-                     SELECT artist_key, MIN(artist) FROM tracks WHERE artist_key != '' GROUP BY artist_key""")
+        if add:
+            c.executemany("INSERT OR IGNORE INTO artists (artist_key, name) VALUES (?,?)", add)
         if changes:
             # the main artist's name is the plainest credit, e.g. 'Santana' rather than 'Santana feat. ...'
             keys = sorted({t for t, _ in changes})

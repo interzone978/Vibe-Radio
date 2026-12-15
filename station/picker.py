@@ -26,8 +26,9 @@ import numpy as np
 
 import db
 import pairs
+import plexsonic
 from config import DATA_DIR
-from textutil import FAMILY_NAMES, GENRE_NEIGHBOURS, artist_key
+from textutil import FAMILY_NAMES, GENRE_NEIGHBOURS, UMBRELLA_GENRES, artist_key, genre_family, tag_items, tag_tokens
 
 # NEAR[a, b]: 0 = same group, 1 = neighbours, 2 = far apart
 NEAR = np.full((len(FAMILY_NAMES), len(FAMILY_NAMES)), 2, dtype=np.int64)
@@ -119,7 +120,10 @@ class Library:
         conn = conn or db.connect()
         t_start = time.time()
         sql = """
-            SELECT t.id, t.path, t.title, t.album, t.artist, t.genre, t.artist_key, t.album_key, t.song_key, t.is_compilation,
+            SELECT t.id, t.path, t.title, t.album, t.artist, COALESCE(a.mb_tags, '') AS mb_tags,
+                   COALESCE(a.plex_styles, '') AS plex_styles, COALESCE(a.plex_similar, '') AS plex_similar,
+                   COALESCE(ap.styles, '') AS album_styles, COALESCE(ap.types, '') AS album_types,
+                   (alo.album_key IS NOT NULL) AS live_ok, t.genre, t.artist_key, t.album_key, t.song_key, t.is_compilation,
                    COALESCE(NULLIF(ag.family,''), NULLIF(a.genre_override,''), NULLIF(t.genre_family,''), a.genre_family, '') AS genre_family,
                    t.year, t.popularity, t.analyzed, t.loudness, t.key_pc, t.key_mode, t.key_conf, t.bpm,
                    t.in_db, t.in_bpm, t.in_bright, t.in_flux, t.out_db, t.out_bpm, t.out_bright, t.out_flux,
@@ -128,6 +132,8 @@ class Library:
             FROM tracks AS t NOT INDEXED
                           LEFT JOIN artists a ON a.artist_key = t.artist_key
                           LEFT JOIN album_genres ag ON ag.album_key = t.album_key
+                          LEFT JOIN album_plex ap ON ap.album_key = t.album_key
+                          LEFT JOIN album_live_ok alo ON alo.album_key = t.album_key
                           LEFT JOIN album_boosts ab ON ab.album_key = t.album_key
                           LEFT JOIN album_bans abn ON abn.album_key = t.album_key
                           LEFT JOIN (SELECT track_id, COUNT(*) n FROM likes GROUP BY track_id) lk ON lk.track_id = t.id
@@ -163,6 +169,77 @@ class Library:
         self.song_names, self.song = intern(keys)
         fam_idx = {f: i for i, f in enumerate(FAMILY_NAMES)}
         self.family = np.array([fam_idx.get(f, -1) for f in cols["genre_family"]], dtype=np.int64)
+        use_plex = s["plex_info_enabled"]
+        if use_plex:
+            # no genre yet: Plex's genre/style for the album
+            cache = {}
+            for i in np.where(self.family < 0)[0].tolist():
+                st = cols["album_styles"][i]
+                if st:
+                    if st not in cache:
+                        f = genre_family(st)
+                        cache[st] = fam_idx.get(f, -1) if f != "other" else -1
+                    self.family[i] = cache[st]
+        # songs with no genre at all (often one-offs on compilations) take the album's most common genre
+        unknown = np.where(self.family < 0)[0]
+        if len(unknown):
+            votes = {}
+            for al, f in zip(self.album.tolist(), self.family.tolist()):
+                if f >= 0:
+                    d = votes.setdefault(al, {})
+                    d[f] = d.get(f, 0) + 1
+            for i in unknown.tolist():
+                d = votes.get(int(self.album[i]))
+                if d:
+                    self.family[i] = max(d, key=d.get)
+        # detailed genre tags per artist (post-punk, noise rock…), for "how close are these two artists"
+        tags, labels = {}, {}
+        for a, mt, g in zip(self.artist.tolist(), cols["mb_tags"], cols["genre"]):
+            t = tags.get(a)
+            if t is None:
+                t = tags[a] = set()
+                for k, lab in tag_items(mt)[:12]:
+                    t.add(k)
+                    labels.setdefault(k, lab)
+            if g and len(t) < 16:
+                for k, lab in tag_items(g):
+                    t.add(k)
+                    labels.setdefault(k, lab)
+        similar = {}
+        if use_plex:
+            # Plex's genres and styles (artist + its albums) count as detailed tags too
+            done = set()
+            for a, ps, sim in zip(self.artist.tolist(), cols["plex_styles"], cols["plex_similar"]):
+                if a in done:
+                    continue
+                done.add(a)
+                if ps:
+                    t = tags.setdefault(a, set())
+                    for k, lab in tag_items(ps, keep_slash=True)[:16]:
+                        if lab in UMBRELLA_GENRES:
+                            continue          # "Pop/Rock" etc.: used for the broad group only
+                        t.add(k)
+                        labels.setdefault(k, lab)
+                if sim:
+                    similar[a] = sim.split("|")
+        self.tag_labels = labels
+        df = {}
+        for t in tags.values():
+            for x in t:
+                df[x] = df.get(x, 0) + 1
+        n_art = max(1, len(tags))
+        self.tag_idf = {x: float(np.log(1 + n_art / c)) for x, c in df.items()}
+        self.artist_tags = [frozenset(tags.get(a, ())) for a in range(len(self.artist_names))]
+        # Plex's similar artists, as artist numbers (both directions count)
+        name_idx = {k: i for i, k in enumerate(self.artist_names)}
+        sims = [set() for _ in self.artist_names]
+        for a, keys in similar.items():
+            for k in keys:
+                b = name_idx.get(k)
+                if b is not None and b != a:
+                    sims[a].add(b)
+                    sims[b].add(a)
+        self.artist_similar = [frozenset(x) for x in sims]
         self.year = np.array([y or -1 for y in cols["year"]], dtype=np.int64)
         self.decade = np.where(self.year > 0, self.year // 10 * 10, -1)
 
@@ -205,7 +282,18 @@ class Library:
             for t, al, g, p in zip(titles, albums, genres, self.paths)], dtype=bool)
 
         # Compilation copies of songs that also exist on an original album
-        comp = np.array([bool(v) for v in cols["is_compilation"]], dtype=bool)
+        # live albums: Plex says so, or the album's name does; "Always allow" in the browser makes them count as studio
+        live_cache = {}
+
+        def is_live(name, types):
+            k = (name, types)
+            if k not in live_cache:
+                live_cache[k] = bool(LIVE_RX.search(name or "")) or (use_plex and "live" in [x.strip() for x in (types or "").lower().split(";")])
+            return live_cache[k]
+        self.live_raw = np.array([is_live(al, ty) for al, ty in zip(cols["album"], cols["album_types"])], dtype=bool)
+        self.live = self.live_raw & ~np.array([bool(v) for v in cols["live_ok"]], dtype=bool)
+        comp = np.array([bool(v) or (use_plex and "compilation" in (ty or "").lower())
+                         for v, ty in zip(cols["is_compilation"], cols["album_types"])], dtype=bool)
         has_original = np.zeros(len(self.song_names), dtype=bool)
         if n:
             has_original[self.song[~comp]] = True
@@ -230,6 +318,9 @@ class Library:
         self.search_text = ["%s\t%s\t%s" % ((ar or "").lower(), (ti or "").lower(), (al or "").lower())
                             for ar, ti, al in zip(cols["artist"], cols["title"], cols["album"])]
         self.blocked = np.zeros(n, dtype=bool)
+        sv, has = plexsonic.load_for_library(self.ids)
+        self.sonic = sv.astype(np.float16) if sv is not None else None
+        self.has_sonic = has if has is not None else np.zeros(n, dtype=bool)
         self.timing = {"read": t_read - t_start, "process": time.time() - t_read}
 
 
@@ -252,15 +343,27 @@ def _block(lib, kind, key, on):
             pass
 
 
+def parse_years(text):
+    """'1979' -> (1979, 1979); '1977-1982' (also with spaces, en dash or 'to') -> (1977, 1982). None if it isn't years."""
+    nums = [int(x) for x in re.findall(r"\d{4}", text or "")]
+    if not nums or len(nums) > 2 or not all(1000 <= n <= 2999 for n in nums):
+        return None
+    return (min(nums), max(nums))
+
+
+LIVE_RX = re.compile(r"\b(live|concert|unplugged|in concert|bootleg)\b", re.I)
+
+
 # ---------- startup snapshot
 # The song list is saved to a file now and then; on startup it's read back in a second or two,
 # so the station is on air right away. The full list is then rebuilt in the background.
 SNAPSHOT_PATH = os.path.join(DATA_DIR, "songlist.cache")
 SNAPSHOT_EVERY = 1800
 BACKGROUND_EVERY = 900        # new analysis / popularity results: a fresh song list at most every 15 minutes
-SNAPSHOT_VERSION = 3
+SNAPSHOT_VERSION = 7
 _SNAPSHOT_KEYS = ("min_track_seconds", "max_track_seconds", "treat_duplicates_as_same", "skip_nonsongs", "nonsong_words",
-                  "holiday_words", "holiday_folders", "boosts_enabled", "likes_enabled", "like_boost", "new_boost", "new_years")
+                  "holiday_words", "holiday_folders", "boosts_enabled", "likes_enabled", "like_boost", "new_boost", "new_years",
+                  "plex_info_enabled")
 
 
 def _snapshot_key(settings):
@@ -386,6 +489,20 @@ class Picker:
                 _block(self.lib, kind, key, on)
         self.request_reload()
 
+    def allow_live(self, album_key, on=True):
+        """'Always allow' a live album (plays like a studio album), right away."""
+        with self.lock:
+            lib = self.lib
+            if lib is not None and getattr(lib, "live", None) is not None:
+                try:
+                    ai = lib.album_names.index(album_key)
+                except ValueError:
+                    ai = -1
+                if ai >= 0:
+                    sel = lib.album == ai
+                    lib.live[sel] = False if on else lib.live_raw[sel]
+        self.request_reload()
+
     def refresh(self):
         """Start a background rebuild of the song list if one is due. Never waits for it, except the
         very first time (nothing to play yet)."""
@@ -479,11 +596,18 @@ class Picker:
         if kind == "genre":
             fam = FAMILY_NAMES.index(val) if val in FAMILY_NAMES else -2
             return lib.family == fam
+        if kind == "style":
+            return np.isin(lib.artist, self._style_artists(lib, val))
         if kind == "decade":
             try:
                 return lib.decade == int(val.rstrip("s"))
             except ValueError:
                 return np.zeros(lib.n, bool)
+        if kind == "year":
+            yr = parse_years(val)
+            if not yr:
+                return np.zeros(lib.n, bool)
+            return (lib.year >= yr[0]) & (lib.year <= yr[1])
         if kind == "artist":
             key = artist_key(val)
             return np.array([lib.artist_names[a] == key for a in lib.artist], dtype=bool)
@@ -593,7 +717,7 @@ class Picker:
         if not self.history:
             return out
         fams = [h["family"] for h in self.history if h["family"] >= 0]
-        if fams and not (show and show["kind"] in ("genre", "artist")):
+        if fams and not (show and show["kind"] in ("genre", "artist", "style")):
             last = fams[-1]
             run = 0
             for f in reversed(fams):
@@ -612,16 +736,25 @@ class Picker:
                 out -= np.where(np.isin(lib.family[cand], list(recent)), strength * 0.1, 0)
             # genre neighbours: a far jump costs more the higher "Genre jump size" is
             jump = s["genre_jump"]
+            sim = self._tag_sim(lib, cand)
+            tagged = None
+            if sim is not None:
+                out += 0.12 * sim          # artists sharing detailed tags (post-punk, noise rock…) follow each other more
+                tagged = np.array([bool(lib.artist_tags[a]) for a in lib.artist[cand].tolist()])
             if jump > 0:
                 fc = lib.family[cand]
                 known = fc >= 0
                 dist = np.where(known, NEAR[last, np.where(known, fc, 0)], -1)
                 # tuned on a test library: 0.3 ≈ a third of steps jump far, 0.6 ≈ one in ten, 0.75+ ≈ almost never
                 far_cost = 0.17 * jump * jump + (4.0 if jump >= 0.99 else 0.0)
+                if sim is not None:
+                    far_cost = far_cost * (1 - sim)      # shared detailed tags make a "far" group step a close one
+                    # neighbouring groups, but both artists have detailed tags and share none: that's a far step too
+                    out -= np.where((dist == 1) & tagged & (sim < 0.05), 0.17 * jump * jump, 0)
                 out -= np.where(dist == 2, far_cost, 0)
                 out -= np.where(dist == -1, jump * 0.2, 0)     # no genre at all: a small doubt
         decs = [h["decade"] for h in self.history[-4:] if h["decade"] >= 0]
-        if len(decs) >= 3 and len(set(decs)) == 1 and not (show and show["kind"] == "decade"):
+        if len(decs) >= 3 and len(set(decs)) == 1 and not (show and show["kind"] in ("decade", "year")):
             out -= np.where(lib.decade[cand] == decs[-1], s["era_drift_strength"] * 0.6, 0)
         return out
 
@@ -670,6 +803,80 @@ class Picker:
         return None, None
 
     # ---------- public
+    def _sound_alike(self, cur, cand):
+        """Plex's sound fingerprints: + for candidates that sound like the current song overall, - for ones that
+        sound nothing like it. 0 when either has no fingerprint."""
+        lib, w = self.lib, self.settings["sonic_weight"]
+        vecs = getattr(lib, "sonic", None)
+        if vecs is None or cur is None or w <= 0 or not lib.has_sonic[cur]:
+            return 0
+        sims = vecs[cand].astype(np.float32) @ vecs[cur].astype(np.float32)
+        # in a typical library two random songs score about 0.55 and songs from one album about 0.9
+        s = np.clip((sims - 0.55) / 0.35, -1.5, 1.0)
+        return 0.3 * w * np.where(lib.has_sonic[cand], s, 0.0)
+
+    def _tag_sim(self, lib, cand):
+        """0..1 per candidate: how much its artist's detailed tags overlap the last song's artist's (rare tags count more)."""
+        tags = getattr(lib, "artist_tags", None)
+        if not tags or not self.history:
+            return None
+        last_artist = int(lib.artist[self.history[-1]["idx"]])
+        a_tags = tags[last_artist]
+        sim_set = lib.artist_similar[last_artist] if getattr(lib, "artist_similar", None) else frozenset()
+        if not a_tags and not sim_set:
+            return None
+        idf = lib.tag_idf
+        cache, out = {}, np.zeros(len(cand))
+        for j, a in enumerate(lib.artist[cand].tolist()):
+            v = cache.get(a)
+            if v is None:
+                b = tags[a]
+                if b and a_tags:
+                    inter = sum(idf.get(x, 0) for x in a_tags & b)
+                    union = sum(idf.get(x, 0) for x in a_tags | b)
+                    v = inter / union if union else 0.0
+                else:
+                    v = 0.0
+                if a in sim_set:
+                    v = max(v, 0.6)        # Plex lists them as similar artists
+                cache[a] = v
+            out[j] = v
+        return out
+
+    def _style_artists(self, lib, val):
+        """Artist numbers whose detailed tags include any of the comma-separated styles in `val`."""
+        want = set()
+        for part in val.split(","):
+            want |= {k for k, _ in tag_items(part, keep_slash=True)} if "/" in part else tag_tokens(part)
+        tags = getattr(lib, "artist_tags", None) or []
+        return np.array([a for a, t in enumerate(tags) if t & want], dtype=np.int64)
+
+    def styles(self, limit=3000):
+        """Detailed tags in the library: [{tag, artists, songs}], most artists first."""
+        lib = self.lib
+        if lib is None or not getattr(lib, "artist_tags", None):
+            return []
+        songs = np.bincount(lib.artist[~lib.nonsong], minlength=len(lib.artist_names))
+        count = {}
+        for a, t in enumerate(lib.artist_tags):
+            for x in t:
+                c = count.setdefault(x, [0, 0])
+                c[0] += 1
+                c[1] += int(songs[a])
+        out = [{"tag": lib.tag_labels.get(k, k), "artists": v[0], "songs": v[1]} for k, v in count.items()]
+        out.sort(key=lambda d: -d["artists"])
+        return out[:limit]
+
+    def show_size(self, kind, value):
+        """How much music a show would have to play from: (artists, songs)."""
+        lib = self.lib
+        if lib is None:
+            return None
+        m = self._show_mask({"kind": kind, "value": value}) & ~lib.nonsong
+        if getattr(lib, "blocked", None) is not None:
+            m &= ~lib.blocked
+        return int(len(np.unique(lib.artist[m]))), int(m.sum())
+
     def search_ids(self, text, limit=1000):
         """Track ids whose artist, title or album contains `text` (searched in memory). None = no list yet."""
         lib = self.lib
@@ -735,8 +942,15 @@ class Picker:
             deep = m & ~hits
             want_hits = self.rng.random() < s["hits_ratio"]
             pool = hits if (want_hits and hits.any()) or not deep.any() else deep
+            live = getattr(lib, "live", None)
+            if live is not None and s["live_share"] <= 0 and not (show and show["kind"] in ("folder", "artist")):
+                pool2 = pool & ~live                    # "never": live songs are left out (unless nothing else fits)
+                if pool2.any():
+                    pool = pool2
             idx = np.nonzero(pool)[0]
             w = lib.base_weight[idx].copy()
+            if live is not None and 0 < s["live_share"] < 1:
+                w *= np.where(live[idx], s["live_share"], 1.0)
             if in_season and s["holiday_boost"] > 1:
                 w *= np.where(lib.holiday[idx], s["holiday_boost"], 1.0)
             k = min(len(idx), s["candidates_considered"])
@@ -745,12 +959,21 @@ class Picker:
                 cand = np_rng.choice(idx, size=k, replace=False, p=w / w.sum())
             else:
                 cand = idx
+            # make sure songs by Plex's similar artists are among the candidates (they're often a natural next step)
+            sims = getattr(lib, "artist_similar", None)
+            if sims and cur is not None and k < len(idx) and sims[int(lib.artist[cur])]:
+                extra = idx[np.isin(lib.artist[idx], list(sims[int(lib.artist[cur])]))]
+                if len(extra):
+                    np_rng = np.random.default_rng(self.rng.getrandbits(32))
+                    extra = np_rng.choice(extra, size=min(40, len(extra)), replace=False)
+                    cand = np.unique(np.concatenate([cand, extra]))
             mood, mstrength = self.current_mood()
             score = (s["smoothness_importance"] * self._smoothness(cur, cand)
                      + self._drift(cand, show)
                      + 0.15 * lib.pop[cand]
                      + (0.25 * mstrength * lib.energy[cand] if mood else 0)
                      - (0.4 * lib.dup_copy[cand] if s["prefer_original_versions"] else 0)
+                     + self._sound_alike(cur, cand)
                      + np.array([self.rng.random() for _ in range(len(cand))]) * s["randomness"])
             order = np.argsort(-score)[: max(1, s["pick_from_top"])]
             weights = [1.0 / (r + 1) for r in range(len(order))]

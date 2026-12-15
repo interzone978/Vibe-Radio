@@ -5,6 +5,7 @@ setting here makes it appear on the admin page automatically.
 """
 import json
 import os
+import re
 import threading
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -51,11 +52,26 @@ SCHEMA = [
 
     # ---- Popularity
     dict(key="hits_ratio", group="Popularity", label="Share of popular tracks", type="float", default=0.7, min=0, max=1, step=0.05,
-         help="0.7 = about 70% well-known tracks and 30% deeper cuts."),
+         help="How many songs are an artist's well-known ones; the rest are deeper cuts."),
     dict(key="hit_threshold", group="Popularity", label="What counts as a hit (0-1)", type="float", default=0.5, min=0.05, max=0.95, step=0.05,
          help="Higher = only an artist's very biggest songs count as hits."),
     dict(key="use_deezer", group="Popularity", label="Use Deezer rankings", type="bool", default=True),
     dict(key="use_listenbrainz", group="Popularity", label="Use ListenBrainz rankings", type="bool", default=True),
+    dict(key="plex_enabled", group="Plex", label="Use Plex's sound fingerprints (sonic analysis)", type="bool", default=True,
+         help="Plex Media Server with Plex Pass can analyse how every track sounds. Vibe Radio reads that, read-only, "
+              "so segues also sound alike. Nothing in Plex is changed."),
+    dict(key="plex_info_enabled", group="Plex", label="Use Plex's information (popularity, genres, styles, similar artists, album types)",
+         type="bool", default=True,
+         help="Read from Plex, read-only: how popular each song is, artist and album genres and styles, similar artists and "
+              "which albums are live or compilations. Online lookups then only fill what Plex doesn't know."),
+    dict(key="plex_data_folder", group="Plex", label="Plex data folder (leave empty to find it automatically)", type="str", default="",
+         help="Usually C:\\Users\\<you>\\AppData\\Local\\Plex Media Server"),
+    dict(key="plex_use_uploaded", group="Plex", label="Plex is on another computer: use the files uploaded on the Library tab",
+         type="bool", default=False),
+    dict(key="mb_min_songs", group="Popularity", label="Look up on MusicBrainz only artists with at least this many songs", type="int",
+         default=3, min=1, max=50,
+         help="Artists with fewer songs (mostly one-offs on compilations) still get a Deezer popularity score; their genre "
+              "comes from the song's own genre tag or the rest of the album. Lower = more lookups, which MusicBrainz allows only about one a second."),
     dict(key="popularity_refresh_days", group="Popularity", label="Refresh popularity every (days)", type="float", default=30, min=1, max=365),
     dict(key="contact_email", group="Popularity", label="Contact email for MusicBrainz (optional)", type="str", default="",
          help="MusicBrainz asks apps to identify themselves. Only sent to MusicBrainz."),
@@ -64,9 +80,13 @@ SCHEMA = [
     dict(key="genre_run_limit", group="Flow", label="Max songs in a row from one genre", type="int", default=3, min=1, max=20,
          help="After this many, the station is strongly pushed into another genre."),
     dict(key="genre_drift_strength", group="Flow", label="Genre-change push (0-1)", type="float", default=0.6, min=0, max=1, step=0.05),
+    dict(key="sonic_weight", group="Flow", label="Sound-alike weight (0-1)", type="float", default=0.2, min=0, max=1, step=0.05,
+         help="How much Plex's sound fingerprints count: the next song should sound like a natural follow-on overall (instruments, distortion, vocals). Needs Plex's sonic analysis (Settings → Plex)."),
+    dict(key="live_share", group="Flow", label="Live albums", type="float", default=0.3, min=0, max=1, step=0.05,
+         help="How often songs from live albums play compared with studio songs. An album counts as live if Plex says so or its "
+              "name says live, concert or unplugged. Live albums you like can be set to 'Always allow' in the library browser."),
     dict(key="genre_jump", group="Flow", label="Genre jump size (0-1)", type="float", default=0.6, min=0, max=1, step=0.05,
-         help="0 = any genre can follow any other. Higher = the station prefers moving to a neighbouring genre (punk → rock → blues) "
-              "so big changes happen over a few songs. 1 = neighbours only, whenever possible."),
+         help="Whether the station moves to a neighbouring genre (punk → rock → blues) so big changes happen over a few songs, or can jump anywhere."),
     dict(key="era_drift_strength", group="Flow", label="Era-change push (0-1)", type="float", default=0.3, min=0, max=1, step=0.05),
     dict(key="smoothness_importance", group="Flow", label="Importance of smooth segues (0-2)", type="float", default=1.0, min=0, max=2, step=0.05),
     dict(key="weight_energy", group="Flow", label="Segue weight: energy/loudness", type="float", default=1.0, min=0, max=3, step=0.1),
@@ -75,7 +95,7 @@ SCHEMA = [
     dict(key="weight_rhythm", group="Flow", label="Segue weight: busyness/rhythm", type="float", default=0.5, min=0, max=3, step=0.1),
     dict(key="weight_key", group="Flow", label="Segue weight: musical key", type="float", default=0.4, min=0, max=3, step=0.1),
     dict(key="randomness", group="Flow", label="Randomness (0-1)", type="float", default=0.15, min=0, max=1, step=0.05,
-         help="Higher = less predictable choices."),
+         help="How often the station picks something other than the best-scoring next song."),
     dict(key="candidates_considered", group="Flow", label="Songs considered per pick", type="int", default=400, min=20, max=5000),
     dict(key="pick_from_top", group="Flow", label="Pick randomly from the best N", type="int", default=5, min=1, max=50),
 
@@ -104,14 +124,14 @@ SCHEMA = [
 
     # ---- New music & favorites
     dict(key="new_boost", group="New music & favorites", label="New-release boost (0-1)", type="float", default=0.5, min=0, max=1, step=0.05,
-         help="0 = off. 0.5 = this year's releases come up about twice as often, 1 = about 3 times. Uses the original-release year in your tags."),
+         help="Extra plays for this year's releases (uses the original-release year in your tags)."),
     dict(key="new_years", group="New music & favorites", label="Counts as new for (years)", type="int", default=2, min=1, max=10,
          help="2 = this year and last year. The boost fades out over this many years."),
     dict(key="boosts_enabled", group="New music & favorites", label="Use the boost list", type="bool", default=True,
          help="Artists and albums you've boosted on the Library tab come up more often."),
     dict(key="likes_enabled", group="New music & favorites", label="Listener like button", type="bool", default=True),
     dict(key="like_boost", group="New music & favorites", label="Boost from likes (0-1)", type="float", default=0.1, min=0, max=1, step=0.05,
-         help="0 = likes are only counted. 0.1 = each like adds 10% (up to 10 likes)."),
+         help="Extra plays for songs listeners liked (counts up to 10 likes)."),
 
     # ---- Connected tracks
     dict(key="keep_connected", group="Connected tracks", label="Keep connected tracks together", type="bool", default=True,
@@ -142,7 +162,7 @@ SCHEMA = [
     dict(key="holiday_folders", group="Holiday music", label="Holiday folders (optional)", type="list", default=[],
          help="Everything in these folders counts as holiday music. One full path per line."),
     dict(key="holiday_boost", group="Holiday music", label="In-season boost", type="float", default=2.0, min=1, max=10, step=0.5,
-         help="During the season, holiday songs come up this many times as often (1 = no boost)."),
+         help="During the season, how much more often holiday songs come up."),
 
     # ---- Shows
     dict(key="shows_enabled", group="Shows", label="Scheduled shows", type="bool", default=True,
@@ -206,6 +226,49 @@ def _coerce(spec, value):
         v = min(spec["max"], v)
     return v
 
+
+
+# Settings shown as sliders on the admin page: (left label, right label, descriptions).
+# Descriptions: a list of (up to this fraction of the range, text), or a template using {pct} (value as %) or {x} (value).
+SLIDERS = {
+    "hits_ratio": ("Mostly deep cuts", "Only the hits", "About {pct}% of songs are an artist's best-known songs"),
+    "hit_threshold": ("Most songs count as hits", "Only the biggest hits",
+                      [(0.3, "Generous: many songs count as hits"), (0.6, "Balanced"), (1, "Strict: only the best-known few")]),
+    "genre_drift_strength": ("Stay in a genre", "Change genre often",
+                             [(0.01, "Off: genres can run on as long as they like"), (0.35, "Gentle push to move on"),
+                              (0.7, "Moves on after a few songs"), (1, "Changes genre very often")]),
+    "sonic_weight": ("Ignore", "Very strong",
+                     [(0.01, "Off: Plex's sound fingerprints are ignored"), (0.15, "Light: avoids only the worst mismatches"),
+                      (0.35, "Moderate: clearly mismatched sounds are avoided"), (0.6, "Strong: songs mostly sound alike"),
+                      (1, "Very strong: songs sound very much alike (may feel samey)")]),
+    "genre_jump": ("Anything can follow anything", "Neighbouring genres only",
+                   [(0.01, "Any genre can follow any other"), (0.4, "Mostly free, prefers neighbours a little"),
+                    (0.75, "Prefers neighbouring genres; big jumps happen over a few songs"), (0.98, "Almost always a neighbouring genre"),
+                    (1, "Neighbouring genres only, whenever possible")]),
+    "era_drift_strength": ("Stay in an era", "Change era often",
+                           [(0.01, "Off"), (0.35, "Gentle push to change decade"), (0.7, "Changes decade fairly often"), (1, "Changes decade very often")]),
+    "smoothness_importance": ("Segues don't matter", "Smooth segues above all",
+                              [(0.01, "Off: songs are picked without regard to how they join"), (0.35, "Light"), (0.65, "Balanced"),
+                               (1, "Smooth segues come first")]),
+    "weight_energy": ("Ignore", "Matters a lot", [(0.01, "Ignored"), (0.34, "Normal"), (0.67, "Important"), (1, "Very important")]),
+    "weight_tempo": ("Ignore", "Matters a lot", [(0.01, "Ignored"), (0.34, "Normal"), (0.67, "Important"), (1, "Very important")]),
+    "weight_brightness": ("Ignore", "Matters a lot", [(0.01, "Ignored"), (0.34, "Normal"), (0.67, "Important"), (1, "Very important")]),
+    "weight_rhythm": ("Ignore", "Matters a lot", [(0.01, "Ignored"), (0.34, "Normal"), (0.67, "Important"), (1, "Very important")]),
+    "weight_key": ("Ignore", "Matters a lot", [(0.01, "Ignored"), (0.34, "Normal"), (0.67, "Important"), (1, "Very important")]),
+    "randomness": ("Always the best match", "Very unpredictable",
+                   [(0.01, "Always the best-scoring song"), (0.25, "A little variety"), (0.5, "Plenty of variety"), (1, "Very unpredictable")]),
+    "new_boost": ("No extra", "Much more often", {"tpl": "This year's releases come up about {n}× as often", "a": 1, "b": 2}),
+    "like_boost": ("No extra", "Much more often", "Each like makes a song {pct}% more likely"),
+    "night_strength": ("No change", "Much calmer", [(0.01, "Nights sound like the rest of the day"), (0.5, "Somewhat calmer"), (1, "Much calmer")]),
+    "morning_strength": ("No change", "Much livelier", [(0.01, "Mornings sound like the rest of the day"), (0.5, "Somewhat livelier"), (1, "Much livelier")]),
+    "holiday_boost": ("Normal", "Very often", "In season: {x}× as often as other songs"),
+    "live_share": ("Never", "As often as studio songs", "Live songs play {pct}% as often as studio songs"),
+}
+for _d in SCHEMA:
+    sl = SLIDERS.get(_d["key"])
+    if sl:
+        _d["slider"] = {"left": sl[0], "right": sl[1], "describe": sl[2]}
+        _d["label"] = re.sub(r"\s*\(0-[12]\)$", "", _d["label"])
 
 class Settings:
     """Thread-safe settings store backed by data/settings.json."""

@@ -501,6 +501,22 @@ class Mixer:
         self.picker.release(dropped)
         self.plan_event.set()
 
+    def insert_at(self, track_id, position):
+        """Put a song into the line-up. position = how many of the songs shown on the admin page come
+        before it (the song that's already starting can't be moved, so it always stays first).
+        The songs after it are planned again so the segues fit around it. Returns the song's place (1 = next)."""
+        with self.lineup_lock:
+            self.gen += 1
+            starting = 1 if (self.locked and not self.locked.get("is_id")) else 0
+            cut = max(0, min(int(position) - starting, len(self.lineup)))
+            dropped, self.lineup = self.lineup[cut:], self.lineup[:cut]
+            place = cut + starting + 1
+        self.picker.release(dropped)
+        with self.picker.lock:
+            self.picker.queue.insert(0, int(track_id))
+        self.plan_event.set()
+        return place
+
     def take_next(self, current_id, allow_pair=True):
         """The audio engine needs the next song (~20 s before the current one ends): take it off the list."""
         dropped, gone = [], []

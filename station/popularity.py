@@ -5,6 +5,7 @@ N days (setting: popularity_refresh_days).
 """
 import json
 import logging
+import sqlite3
 import math
 import threading
 import time
@@ -128,11 +129,13 @@ class PopularityManager:
         self.http = Http(settings)
         self.on_update = on_update
         self.stop_event = threading.Event()
-        self.wakes = {"dz": threading.Event(), "mb": threading.Event()}
+        self.wakes = {"dz": threading.Event(), "mb": threading.Event(), "lbtags": threading.Event()}
         self.state = {"running": False, "artists_done": 0, "artists_pending": 0, "last_error": "",
                       "dz": {"running": False, "pending": 0, "done": 0},
-                      "mb": {"running": False, "pending": 0, "done": 0}}
+                      "mb": {"running": False, "pending": 0, "done": 0},
+                      "lbtags": {"running": False, "pending": 0, "done": 0}}
         self.mb_rest_until = 0.0
+        self.plex_ready = None
         self.lb_rest_until = 0.0
         self.lb_busy_streak = 0
         self.thread = threading.Thread(target=self._run, name="popularity", daemon=True)
@@ -285,10 +288,50 @@ class PopularityManager:
                 except ValueError:
                     pass
         per_source = self.build_scores(lists)
-        tracks = c.execute("SELECT id, title FROM tracks WHERE artist_key=?", (key,)).fetchall()
+        tracks = c.execute("SELECT id, title, plex_count FROM tracks WHERE artist_key=?", (key,)).fetchall()
+        plex = self._plex_scores(tracks)
+        if plex:
+            per_source.append(plex)
         c.executemany("UPDATE tracks SET popularity=? WHERE id=?",
                       [(self.score_title(per_source, t["title"]) if per_source else NO_DATA_SCORE, t["id"]) for t in tracks])
         c.execute("UPDATE artists SET pop_has_data=? WHERE artist_key=?", (1 if per_source else 0, key))
+
+    def _plex_scores(self, tracks):
+        """Plex's play counts as one more popularity source: {title key: 0..1}.
+        Three or more counted songs: ranked within the artist like a top list.
+        Fewer (one-offs on compilations): judged by the count itself (1,000 plays ~ 0.5, 1,000,000 ~ 1)."""
+        if not self.settings["plex_info_enabled"]:
+            return None
+        counted = sorted([t for t in tracks if t["plex_count"]], key=lambda t: -t["plex_count"])
+        if not counted:
+            return None
+        out = {}
+        if len(counted) >= 3:
+            pos = 0
+            for t in counted:
+                k = title_key(t["title"])
+                if k and k not in out:
+                    out[k] = rank_score(pos)
+                    out.setdefault(title_key(t["title"], loose=True), out[k])
+                    pos += 1
+        else:
+            for t in counted:
+                v = min(1.0, max(0.0, math.log10(t["plex_count"]) / 6.0))
+                for k in (title_key(t["title"]), title_key(t["title"], loose=True)):
+                    if k and k not in out:
+                        out[k] = v
+        return out
+
+    def rescore_many(self, keys):
+        """Score these artists' songs again (after Plex's information was read). In small bursts."""
+        keys = list(keys)
+        for i in range(0, len(keys), 200):
+            part = keys[i:i + 200]
+
+            def w(c, part=part):
+                for k in part:
+                    self.rescore(c, k)
+            db.write(w)
 
     def deezer_artist(self, conn, row):
         key = row["artist_key"]
@@ -322,8 +365,13 @@ class PopularityManager:
                 if mbid:
                     break
         retry = 0
+        fresh = time.time() - self.settings["popularity_refresh_days"] * 86400
         try:
-            mbid, tags = self.musicbrainz(name, mbid)
+            if mbid and (row["plex_styles"] or (row["mb_tags"] and (row["lb_tags_checked"] or 0) > fresh)):
+                # ID known (e.g. imported) and genres already fetched from ListenBrainz: no need to ask MusicBrainz
+                tags = [t.strip() for t in (row["mb_tags"] or "").split(",") if t.strip()]
+            else:
+                mbid, tags = self.musicbrainz(name, mbid)
         except ServiceBusy as e:
             # MusicBrainz said "slow down": rest this lane a minute, and look this artist up again later
             self.mb_rest_until = time.time() + 60
@@ -368,6 +416,9 @@ class PopularityManager:
         rows = conn.execute("""SELECT a.*, (SELECT COUNT(*) FROM tracks t WHERE t.artist_key=a.artist_key AND t.missing=0) n
                                FROM artists a WHERE (%s IS NULL OR %s < ?)
                                ORDER BY (%s IS NOT NULL), n DESC""" % (col, col, col), (cutoff,)).fetchall()
+        if lane == "mb":
+            least = max(1, self.settings["mb_min_songs"])
+            return [r for r in rows if r["n"] >= least]
         return [r for r in rows if r["n"] > 0]
 
     def _lane(self, lane):
@@ -407,12 +458,21 @@ class PopularityManager:
                                 "Deezer" if lane == "dz" else "MusicBrainz", e)
                     self.stop_event.wait(900)
                     break
+                except sqlite3.OperationalError as e:
+                    # the database was busy for minutes: wait, and look this artist up again on the next round
+                    self.state["last_error"] = "database busy; carrying on in a minute"
+                    log.warning("Popularity lookups (%s): couldn't save %s (%s); trying again later",
+                                "Deezer" if lane == "dz" else "MusicBrainz", r["name"], e)
+                    self.stop_event.wait(60)
                 except Exception as e:
                     self.state["last_error"] = str(e)[:200]
                     log.exception("Popularity lookup failed for %s", r["name"])
                     col = "dz_checked" if lane == "dz" else "pop_checked"
-                    db.write(lambda c: c.execute("UPDATE artists SET %s=? WHERE artist_key=?" % col,
-                                                 (time.time(), r["artist_key"])))
+                    try:
+                        db.write(lambda c: c.execute("UPDATE artists SET %s=? WHERE artist_key=?" % col,
+                                                     (self._retry_in(86400), r["artist_key"])))
+                    except Exception:
+                        pass
                 st["pending"] = max(0, st["pending"] - 1)
                 self._update_totals()
                 if changed >= 300 and self.on_update:
@@ -421,12 +481,115 @@ class PopularityManager:
             if self.on_update:
                 self.on_update()
 
+    # ---------- genre tags from ListenBrainz, many artists per request
+    LB_BATCH = 25
+
+    def _lb_tags_loop(self):
+        st = self.state["lbtags"]
+        time.sleep(8)
+        while not self.stop_event.is_set():
+            fresh = time.time() - self.settings["popularity_refresh_days"] * 86400
+            conn = db.connect()
+            rows = [r for r in conn.execute(
+                """SELECT artist_key, mbid FROM artists WHERE COALESCE(mbid,'') != ''
+                   AND (lb_tags_checked IS NULL OR lb_tags_checked < ?)""", (fresh,)).fetchall() if clean_mbid(r["mbid"])]
+            st.update(pending=len(rows), running=bool(rows))
+            if not rows:
+                self.wakes["lbtags"].wait(3600)
+                self.wakes["lbtags"].clear()
+                continue
+            for i in range(0, len(rows), self.LB_BATCH):
+                if self.stop_event.is_set():
+                    return
+                if time.time() < self.lb_rest_until:
+                    self.stop_event.wait(max(1, self.lb_rest_until - time.time()))
+                part = rows[i:i + self.LB_BATCH]
+                ids = [clean_mbid(r["mbid"]) for r in part]
+                try:
+                    d = self.http.get_json("https://api.listenbrainz.org/1/metadata/artist/?artist_mbids=%s&inc=tag"
+                                           % ",".join(ids), 1.5, busy_is_local=True, conn_errors_busy=False)
+                except NetworkError as e:
+                    self.state["last_error"] = str(e)[:200]
+                    self.stop_event.wait(900)
+                    break
+                except ServiceBusy as e:
+                    log.info("ListenBrainz is busy (%s): genre batches pause for 5 minutes", e)
+                    self.stop_event.wait(300)
+                    break
+                tags = self._parse_lb_tags(d)
+                try:
+                    self._save_lb_tags(part, ids, tags)
+                except sqlite3.OperationalError as e:
+                    log.warning("ListenBrainz genres: couldn't save a batch (%s); trying again later", e)
+                    self.stop_event.wait(60)
+                    break
+                st["done"] += len(part)
+                st["pending"] = max(0, st["pending"] - len(part))
+            if self.on_update:
+                self.on_update()
+
+    @staticmethod
+    def _parse_lb_tags(d):
+        """mbid -> [tag, ...] most-voted first (real genres before other tags)."""
+        out = {}
+        items = d if isinstance(d, list) else list(d.values()) if isinstance(d, dict) else []
+        for a in items:
+            if not isinstance(a, dict):
+                continue
+            mbid = a.get("artist_mbid") or a.get("mbid")
+            tl = (a.get("tag") or {}).get("artist") if isinstance(a.get("tag"), dict) else a.get("tag")
+            if not mbid or not isinstance(tl, list):
+                continue
+            tl = [t for t in tl if isinstance(t, dict) and t.get("tag")]
+            tl.sort(key=lambda t: (0 if t.get("genre_mbid") else 1, -(t.get("count") or 0)))
+            out[mbid] = [t["tag"] for t in tl[:10]]
+        return out
+
+    def _save_lb_tags(self, part, ids, tags):
+        now = time.time()
+
+        def w(c):
+            for r, mbid in zip(part, ids):
+                tl = tags.get(mbid)
+                if tl:
+                    fam = genre_family(", ".join(tl))
+                    fam = "" if fam == "other" else fam
+                    c.execute("UPDATE artists SET mb_tags=?, genre_family=CASE WHEN ?!='' THEN ? ELSE genre_family END, "
+                              "lb_tags_checked=? WHERE artist_key=?", (", ".join(tl), fam, fam, now, r["artist_key"]))
+                    if fam:
+                        c.execute("UPDATE tracks SET genre_family=? WHERE artist_key=? AND "
+                                  "(genre_family IS NULL OR genre_family='' OR genre_family='other')", (fam, r["artist_key"]))
+                else:
+                    # nothing on ListenBrainz: look again in a few days
+                    c.execute("UPDATE artists SET lb_tags_checked=? WHERE artist_key=?", (self._retry_in(3 * 86400), r["artist_key"]))
+        db.write(w)
+
     def _update_totals(self):
         dz, mb = self.state["dz"], self.state["mb"]
         self.state["running"] = dz["running"] or mb["running"]
         self.state["artists_pending"] = max(dz["pending"], mb["pending"])
         self.state["artists_done"] = dz["done"] + mb["done"]
 
+    def _supervised(self, key, fn, *args):
+        """Run a lane forever: if it ever stops on an unexpected error, log it and start it again a minute later."""
+        st = self.state[key]
+        while not self.stop_event.is_set():
+            try:
+                st.pop("stopped", None)
+                fn(*args)
+                return
+            except Exception as e:
+                st.update(running=False, stopped="stopped by an error, restarting in a minute: %s" % str(e)[:120])
+                log.exception("Popularity lane '%s' stopped; restarting it in a minute", key)
+                self.stop_event.wait(60)
+
     def _run(self):
-        threading.Thread(target=self._lane, args=("dz",), name="popularity-deezer", daemon=True).start()
-        self._lane("mb")
+        # with Plex's information on, wait for it (after the first scan on a new install): it fills most gaps
+        # without any lookups. Never more than 6 hours.
+        if self.settings["plex_info_enabled"] and self.plex_ready is not None:
+            self.plex_ready.wait(6 * 3600)
+        threading.Thread(target=self._supervised, args=("dz", self._lane, "dz"), name="popularity-deezer", daemon=True).start()
+        if self.settings["use_listenbrainz"]:
+            threading.Thread(target=self._supervised, args=("lbtags", self._lb_tags_loop), name="popularity-lbtags",
+                             daemon=True).start()
+        self._supervised("mb", self._lane, "mb")

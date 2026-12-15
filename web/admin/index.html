@@ -85,8 +85,19 @@
   .agrid button.is-banned { opacity:.5; text-decoration:line-through; }
   .tag.genre { background:#e0f2fe; color:#075985; cursor:help; }
   .ban-h td { font-weight:600; padding-top:14px; }
-  dialog#genreDlg { border:1px solid var(--line); border-radius:12px; padding:18px; max-width:380px; }
-  dialog#genreDlg::backdrop { background:rgba(0,0,0,.25); }
+  dialog#genreDlg, dialog#insDlg { border:1px solid var(--line); border-radius:12px; padding:18px; max-width:380px; }
+  dialog#insDlg { max-width:520px; width:92vw; }
+  dialog#genreDlg::backdrop, dialog#insDlg::backdrop { background:rgba(0,0,0,.25); }
+  .ins-row td { padding:0 !important; border:0 !important; }
+  .ins-btn { display:block; width:100%; text-align:left; background:none; border:0; color:var(--muted); font-size:12px; padding:2px 6px 2px 34px; cursor:pointer; opacity:.55; }
+  .ins-btn:hover { opacity:1; color:var(--accent, inherit); text-decoration:underline; }
+  #insResults tr { cursor:pointer; } #insResults tr:hover td { background:rgba(127,127,127,.08); }
+  .power { display:flex; gap:8px; float:right; }
+  .slider-wrap { min-width:260px; max-width:420px; }
+  .slider-ends { display:flex; justify-content:space-between; font-size:12px; color:var(--muted); }
+  .slider-wrap input[type=range] { width:100%; margin:4px 0 2px; }
+  .slider-desc { font-size:13px; }
+  .slider-def { font-size:12px; color:var(--muted); }
   .letters button.on { background:var(--accent); color:#fff; border-color:var(--accent); }
   .acc-row { border-bottom:1px solid var(--line); } .acc-head { display:flex; align-items:center; gap:10px; padding:8px 4px; }
   .acc-head .nm { flex:1; cursor:pointer; } .acc-kids { padding:0 0 8px 22px; }
@@ -109,6 +120,11 @@
       <p>Nothing is scanned until you click <b>Start scanning</b>. Open a drive below and click <b>Include</b> on each folder that holds music.
       Subfolders are included automatically. If a folder you've included has a subfolder you don't want on the radio (audiobooks, comedy, a holiday folder), open it and click <b>Exclude</b> on that subfolder.</p>
       <div class="folderUI"></div>
+      <div id="setupPlex" class="hidden" style="margin-top:14px;padding:10px 12px;border:1px solid var(--line);border-radius:8px">
+        <label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="setupPlexOn" checked style="width:auto;margin-top:3px">
+        <span><b>Use Plex's information</b> <span class="muted">(found at <span id="setupPlexPath"></span>)</span><br>
+        <span class="muted" style="font-size:13px">Optional. Vibe Radio reads, read-only, what Plex already knows: song popularity, genres and styles, similar artists, album types and (with Plex Pass sonic analysis) how each song sounds. Online lookups then only fill the gaps, which saves many hours on a big library. Nothing in Plex is changed; you can switch this off any time in Settings → Plex.</span></span></label>
+      </div>
       <div class="row" style="margin-top:14px">
         <button class="b primary" onclick="finishSetup()">Start scanning</button>
         <span id="setupMsg" class="muted"></span>
@@ -133,6 +149,8 @@
       <div><div class="big quiet" id="lisPeak">0</div><div class="k">peak today</div></div>
     </div>
     <div class="card">
+      <div class="power"><button class="b small" onclick="restart()" title="Stop and start the station again (a few seconds of silence)">Restart</button>
+        <button class="b small" onclick="stopStation()" title="Turn the station off until it's started again">Stop</button></div>
       <h2>On air</h2>
       <div id="now" class="muted">Nothing playing yet.</div>
       <div class="row" style="margin-top:12px">
@@ -147,6 +165,7 @@
     </div>
     <div class="card"><h2>Coming up</h2>
       <p class="muted" style="font-size:13px;margin-top:-4px">The next songs, each chosen to segue from the one before. Skipping one re-chooses the songs after it so the segues still fit.</p>
+      <p class="muted" style="font-size:13px;margin-top:-4px">Use <b>+ Insert here</b> between songs to put any song from your library in that spot.</p>
       <table><tbody id="lineup"></tbody></table><span id="lineupMsg" class="muted"></span></div>
     <div class="card hidden" id="reqCard"><h2>Listener requests</h2><table><tbody id="reqList"></tbody></table><div id="reqPlayed" class="muted" style="font-size:13px;margin-top:6px"></div></div>
     <div class="card"><h2>Library</h2><div class="grid" id="stats"></div></div>
@@ -158,7 +177,6 @@
         <button class="b" onclick="post('/api/reanalyze').then(load)">Retry failed analyses</button>
         <button class="b" onclick="if(confirm('Look up popularity for every artist again?'))post('/api/refresh_popularity').then(load)">Refresh all popularity</button>
         <button class="b" onclick="post('/api/backup_now').then(()=>setTimeout(load,3000))">Back up now</button>
-        <button class="b" onclick="restart()">Restart station</button>
       </div>
     </div>
     <div class="card"><h2>Recently played</h2><table><tbody id="recent"></tbody></table></div>
@@ -195,6 +213,21 @@
       <div id="artistPanel"></div>
     </div>
     <div class="card"><h2>Boost list</h2><p class="muted" style="font-size:13px">Boosted artists and albums come up more often (×2 = about twice as often). Cooldowns still apply.</p><div id="boostList"></div></div>
+    <div class="card"><h2>Plex <span class="muted" style="font-size:13px;font-weight:normal">(optional)</span></h2>
+      <p class="muted" style="font-size:13px">If you run Plex Media Server, Vibe Radio can read, read-only, what Plex knows: song popularity, genres and styles, similar artists and album types, and with Plex Pass sonic analysis how every song sounds (so segues also sound alike). Online lookups then only fill the gaps. Plex on this PC is found automatically (Settings → Plex). Without Plex, everything works as before.</p>
+      <div id="plexState" style="font-size:14px;margin-bottom:8px"></div>
+      <button class="b small" onclick="act(post('/api/plex/read',{}))">Read Plex's files now</button>
+      <details style="margin-top:10px"><summary style="cursor:pointer">Plex is on another computer</summary>
+        <p class="muted" style="font-size:13px">Copy these files from the Plex computer's data folder and upload them here: <code>com.plexapp.plugins.library.db</code> (in <code>Plug-in Support\Databases</code>; enough for the information) and, for the sound fingerprints, <code>Track.tree</code> and <code>Mapping.db</code> (in its <code>Music Analysis &lt;n&gt;</code> folder). Then turn on <i>Settings → Plex → Plex is on another computer</i>. Upload them again after Plex has analysed new music.</p>
+        <div class="row" style="flex-wrap:wrap;gap:6px"><input type="file" id="plexFiles" multiple style="flex:1">
+          <button class="b primary" onclick="plexUpload()">Upload</button></div>
+        <div id="plexUp" class="muted" style="font-size:13px;margin-top:6px"></div>
+      </details></div>
+    <div class="card"><h2>Import MusicBrainz IDs</h2>
+      <p class="muted" style="font-size:13px">Have another program that already matched your artists to MusicBrainz (for example the new-releases tracker's <code>musictracker.db</code>)? Pick its database file here. Only its list of artists and their MusicBrainz IDs is read; nothing else in the file is used or kept. Matched artists then get their genres from ListenBrainz in batches, without waiting on MusicBrainz.</p>
+      <div class="row"><input type="file" id="mbfile" accept=".db,.sqlite,.sqlite3" style="flex:1">
+        <button class="b primary" onclick="importMbids()">Import</button></div>
+      <div id="mbresult" class="muted" style="font-size:13px;margin-top:6px"></div></div>
     <div class="card"><h2>Connected tracks</h2>
       <p class="muted" style="font-size:13px">Connected tracks always play back to back with no gap (for example a medley, or a song that runs straight into the next one). Only pairs you've made or approved are ever used. To connect two songs yourself, find the first one in the library browser or search above and choose "Connect to next track". Or let the station look for candidates and approve the real ones.</p>
       <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:8px">
@@ -211,7 +244,7 @@
 
   <section id="tab-shows" class="hidden">
     <div class="card"><h2>Scheduled shows</h2>
-      <p class="muted" style="font-size:13px">During a show, most songs (the share you set) come from the show's genre, decade, artist or folder. The show's name appears on the public page.
+      <p class="muted" style="font-size:13px">During a show, most songs (the share you set) come from the show's genre, style, decade, year, artist or folder. The show's name appears on the public page.
       Cooldowns still apply, so a narrow show (one artist) will mix in other music once that artist's songs need a break.</p>
       <table><thead><tr><th>Name</th><th>When</th><th>Plays</th><th>Share</th><th></th></tr></thead><tbody id="showList"></tbody></table>
     </div>
@@ -220,10 +253,12 @@
         <label>Name<input id="sh-name" type="text" placeholder="Blues Hour"></label>
         <label>Starts<input id="sh-start" type="time" value="20:00"></label>
         <label>Ends<input id="sh-end" type="time" value="21:00"></label>
-        <label>Plays from<select id="sh-kind" onchange="showKindChanged()"><option value="genre">a genre</option><option value="decade">a decade</option><option value="artist">an artist</option><option value="folder">a folder</option></select></label>
+        <label>Plays from<select id="sh-kind" onchange="showKindChanged()"><option value="genre">a genre</option><option value="style">a style (detailed tags)</option><option value="decade">a decade</option><option value="year">a year (or a few years)</option><option value="artist">an artist</option><option value="folder">a folder</option></select></label>
         <label id="sh-value-wrap">Which<input id="sh-value" type="text"></label>
         <label>Share of songs (0–1)<input id="sh-share" type="number" min="0" max="1" step="0.05" value="0.8"></label>
       </div>
+      <div id="sh-size" class="muted" style="font-size:13px;margin-top:6px"></div>
+      <datalist id="styleList"></datalist>
       <div class="row" id="sh-days" style="margin:12px 0"></div>
       <div class="row"><button class="b primary" onclick="saveShow()">Save show</button><button class="b" onclick="resetShowForm()">Clear</button><span id="showMsg" class="muted"></span></div>
     </div>
@@ -323,10 +358,17 @@ function stat(label, value, pct) {
 let STATUS = null;
 async function load() {
   const s = await api("/api/status");
+  const ps = document.getElementById("plexState");
+  if (ps) ps.innerHTML = plexLine(s.plex);
   STATUS = s;
   document.getElementById("setup").classList.toggle("hidden", s.setup_complete);
   document.getElementById("main").classList.toggle("hidden", !s.setup_complete);
-  if (!s.setup_complete) { if (!FOLD) initFolders(); return; }
+  if (!s.setup_complete) {
+    document.getElementById("setupPlex").classList.toggle("hidden", !s.plex_found);
+    if (s.plex_found) document.getElementById("setupPlexPath").textContent = s.plex_found;
+    if (!FOLD) initFolders();
+    return;
+  }
   current = s.now;
   document.getElementById("restartBanner").classList.toggle("hidden", !s.restart_needed);
   const now = document.getElementById("now");
@@ -365,7 +407,9 @@ async function load() {
   document.getElementById("stats").innerHTML =
     stat("tracks", n(L.tracks)) + stat("artists", n(L.artists)) +
     stat(`analyzed (${pct.toFixed(1)}%)`, n(L.analyzed), pct) +
-    stat("artists checked for popularity", n(L.artists_checked), L.artists ? (L.artists_checked / L.artists) * 100 : 0) +
+    stat("artists with a Deezer score", n(L.artists_deezer), L.artists ? Math.min(100, (L.artists_deezer / L.artists) * 100) : 0) +
+    stat("looked up on MusicBrainz", n(L.artists_checked) + ` <span class="muted" style="font-size:13px">(artists with ${n(s.mb_min_songs || 3)}+ songs)</span>`) +
+    stat("artists with ListenBrainz genres", n(L.artists_lb_genres)) +
     stat("artists with popularity data", n(L.with_popularity)) +
     stat("failed to analyze", n(L.failed)) + stat("banned songs / artists / albums", n(L.banned_tracks) + " / " + n(L.banned_artists) + " / " + n(L.banned_albums)) +
     stat("connected track pairs", n(L.connected_pairs) + (L.suggested_pairs ? ` <span class="muted" style="font-size:13px">(${n(L.suggested_pairs)} suggested)</span>` : ""));
@@ -374,13 +418,14 @@ async function load() {
   if (A.running && A.rate_per_min > 0) { const h = A.pending / A.rate_per_min / 60; eta = ` (about ${h < 1 ? Math.round(h * 60) + " min" : h.toFixed(1) + " hours"} left)`; }
   document.getElementById("jobs").innerHTML = `
     <div><b>Firewall:</b> ${esc(s.firewall)}</div>
+    ${s.plex && s.plex.enabled && (s.plex.read_at || s.plex.info_at || s.plex.running) ? `<div><b>Plex:</b> ${plexLine(s.plex)}</div>` : ""}
     <div><b>Song list:</b> ${s.songlist && s.songlist.loading ? "rebuilding in the background…" : s.songlist && s.songlist.loaded ? "up to date as of " + ago(s.songlist.loaded) + (s.songlist.build_seconds ? ` <span class="muted">(last build ${s.songlist.build_seconds} s, of which ${s.songlist.read_seconds ?? "?"} s reading the database)</span>` : "") : "loading…"}</div>
     <div><b>Library scan:</b> ${S.running ? "running" + (S.folder ? " (" + esc(S.folder) + (S.reread ? ", re-reading tags" : "") + ")" : "") + (S.progress ? ` — ${n(S.progress.files_seen)} files checked` : "") : "idle" + (S.last ? ", last finished " + ago(S.last) : "")}
       ${S.last_result && S.last_result.added != null ? `<span class="muted"> (last: +${n(S.last_result.added)} new, ${n(S.last_result.updated)} changed, ${n(S.last_result.missing)} gone)</span>` : ""}</div>
     <div><b>Audio analysis:</b> ${A.running ? `running — ${n(A.pending)} to go, ${A.rate_per_min}/min${eta}` : "idle"}</div>
     <div><b>Backups:</b> ${s.backup.running ? "running…" : s.backup.last ? "last " + ago(s.backup.last) + " (" + esc(s.backup.last_file) + ")" : "none yet"}${s.backup.last_error ? ` <span class="muted">(problem: ${esc(s.backup.last_error)})</span>` : ""}</div>
     ${s.pairs_job && s.pairs_job.running ? `<div><b>Connected-track finder:</b> running — ${n(s.pairs_job.done)} of ${n(s.pairs_job.total)} joins checked, ${n(s.pairs_job.found)} suggestion(s)</div>` : ""}
-    <div><b>Popularity lookups:</b> ${P.dz ? `Deezer ${P.dz.running ? `— ${n(P.dz.pending)} artists to go` : "done"} · MusicBrainz ${P.mb.running ? `— ${n(P.mb.pending)} artists to go` : "done"}` : (P.running ? `running — ${n(P.artists_pending)} artists to go` : "idle")}${P.last_error ? ` <span class="muted">(last problem: ${esc(P.last_error)})</span>` : ""}</div>
+    <div><b>Popularity lookups:</b> ${P.dz ? `Deezer ${P.dz.stopped ? `<b style="color:#b91c1c">${esc(P.dz.stopped)}</b>` : P.dz.running ? `— ${n(P.dz.pending)} artists to go` : "done"} · MusicBrainz ${P.mb.stopped ? `<b style="color:#b91c1c">${esc(P.mb.stopped)}</b>` : P.mb.running ? `— ${n(P.mb.pending)} artists to go` : "done"}${P.lbtags && P.lbtags.running ? ` · ListenBrainz genres — ${n(P.lbtags.pending)} to go` : ""}` : (P.running ? `running — ${n(P.artists_pending)} artists to go` : "idle")}${P.last_error ? ` <span class="muted">(last problem: ${esc(P.last_error)})</span>` : ""}</div>
     <div class="muted" style="margin-top:6px">Up for ${Math.floor(s.uptime / 3600)} h ${Math.floor((s.uptime % 3600) / 60)} min</div>`;
   document.getElementById("recent").innerHTML = s.recent.map((t) =>
     `<tr><td>${esc(t.title)}</td><td>${esc(t.artist)}</td><td class="muted">${esc(t.album || "")}</td><td class="muted">${ago(t.started)}</td></tr>`).join("");
@@ -417,6 +462,7 @@ function trackRow(r, showArtistAlbum) {
     <td style="white-space:nowrap"><select onchange="trackAction(this, ${r.id})">
       <option value="">Actions…</option>
       <option value="queue">Play next</option>
+      <option value="lineup">Add to line-up…</option>
       <option value="${r.banned ? "unban" : "ban"}">${r.banned ? "Unban song" : "Never play this song"}</option>
       <option value="${r.artist_banned ? "unbanartist" : "banartist"}">${r.artist_banned ? "Unban artist" : "Never play this artist"}</option>
       <option value="${r.album_banned ? "unbanalbum" : "banalbum"}">${r.album_banned ? "Unban album" : "Never play this album"}</option>
@@ -464,6 +510,7 @@ async function trackAction(sel, id) {
   const A = (banned) => post("/api/ban_artist", { artist_key: r.artist_key, banned });
   const L = (banned) => post("/api/ban_album", { album_key: r.album_key, label: albumLabel, banned });
   if (a === "queue") return act(post("/api/queue", { id }));
+  if (a === "lineup") return insertDialog({ song: r });
   if (a === "ban") { if (!confirm(`Never play "${r.title}" again?`)) return; return act(T(true), () => act(T(false))); }
   if (a === "unban") return act(T(false), () => act(T(true)));
   if (a === "banartist") { if (!confirm(`Never play ${r.artist} again?`)) return; return act(A(true), () => act(A(false))); }
@@ -555,12 +602,13 @@ async function openArtist(row) {
     return `<div class="acc-row" data-album="${esc(al.album_key)}">
       <div class="acc-head ${al.banned ? "is-banned" : ""}"><span class="tg" onclick="toggleAlbum(this)">▸</span>
         <span class="nm" onclick="toggleAlbum(this)">${esc(al.album || "(no album)")} <span class="muted">${al.year ? "· " + al.year : ""} · ${n(al.tracks)} track${al.tracks == 1 ? "" : "s"}</span>
-          ${al.source === "set by you" ? genreTag(al) : ""}${al.banned ? '<span class="tag ban">album banned</span>' : ""}${al.boost != 1 ? `<span class="tag boost">×${al.boost}</span>` : ""}</span>
+          ${al.source === "set by you" ? genreTag(al) : ""}${al.banned ? '<span class="tag ban">album banned</span>' : ""}${al.live ? `<span class="tag">${al.live_ok ? "live · always allowed" : "live"}</span>` : ""}${al.boost != 1 ? `<span class="tag boost">×${al.boost}</span>` : ""}</span>
         <select onchange="albumAction(this)"><option value="">Actions…</option>
           <option value="${al.banned ? "unban" : "ban"}">${al.banned ? "Unban album" : "Never play this album"}</option>
           <option value="boost">Boost album…</option>
           <option value="genre">Set genre…</option>
-          <option value="queue">Play next (first track)</option></select></div>
+          <option value="queue">Play next (first track)</option>
+          ${al.live ? `<option value="${al.live_ok ? "liveoff" : "liveon"}">${al.live_ok ? "Treat as a live album again" : "Always allow this live album"}</option>` : ""}</select></div>
       <div class="acc-kids hidden"></div></div>`;
   }).join("");
   for (const ak of Object.keys(BROWSE.open[key] || {})) {
@@ -632,6 +680,10 @@ async function albumAction(sel) {
     const G = (x) => post("/api/genre", { kind: "album", key: r.album_key, label, family: x });
     return act(G(g), () => act(G(cur)));
   }
+  if (a === "liveon" || a === "liveoff") {
+    const V = (x) => post("/api/live_ok", { album_key: r.album_key, label, allow: x });
+    return act(V(a === "liveon"), () => act(V(a !== "liveon")));
+  }
   if (a === "queue") {
     const d = await api("/api/browse/tracks?" + new URLSearchParams({ artist_key: r.artist_key, album_key: r.album_key }));
     const first = d.tracks.find((t) => !t.banned);
@@ -657,6 +709,7 @@ async function loadSettings() {
       const id = "set-" + s.key;
       if (s.type === "bool") input = `<input id="${id}" type="checkbox" ${v ? "checked" : ""}>`;
       else if (s.type === "list") input = `<textarea id="${id}">${esc((v || []).join("\n"))}</textarea>`;
+      else if (s.slider) input = sliderHtml(s, v);
       else if (s.type === "int" || s.type === "float")
         input = `<input id="${id}" type="number" value="${esc(v)}" ${s.min != null ? `min="${s.min}"` : ""} ${s.max != null ? `max="${s.max}"` : ""} step="${s.step || (s.type === "int" ? 1 : "any")}">`;
       else input = `<input id="${id}" type="${s.type === "password" ? "password" : "text"}" value="${esc(v)}">`;
@@ -666,6 +719,29 @@ async function loadSettings() {
     html += `</div>`;
   }
   document.getElementById("settingsForm").innerHTML = html;
+  for (const s of d.schema) if (s.slider) sliderMoved(s.key);
+}
+function sliderHtml(s, v) {
+  const lo = s.min ?? 0, hi = s.max ?? 1, step = s.step || (hi - lo) / 100;
+  const defPct = ((s.default - lo) / (hi - lo)) * 100;
+  return `<div class="slider-wrap">
+    <div class="slider-ends"><span>${esc(s.slider.left)}</span><span>${esc(s.slider.right)}</span></div>
+    <input id="set-${s.key}" type="range" min="${lo}" max="${hi}" step="${step}" value="${esc(v)}" list="def-${s.key}" oninput="sliderMoved('${s.key}')">
+    <datalist id="def-${s.key}"><option value="${s.default}"></option></datalist>
+    <div class="slider-desc" id="desc-${s.key}"></div>
+    <div class="slider-def">Default: ${esc(sliderText(s, s.default))} <a href="#" onclick="document.getElementById('set-${s.key}').value=${s.default};sliderMoved('${s.key}');return false">reset</a></div></div>`;
+}
+function sliderText(s, v) {
+  v = parseFloat(v);
+  const lo = s.min ?? 0, hi = s.max ?? 1, f = (v - lo) / (hi - lo), d = s.slider.describe;
+  if (d && d.tpl) return d.tpl.replace("{n}", (Math.round((d.a + d.b * v) * 10) / 10).toString());
+  if (typeof d === "string") return d.replace("{pct}", Math.round(v * 100)).replace("{x}", (Math.round(v * 10) / 10).toString());
+  for (const [upto, txt] of d) if (f <= upto + 1e-9) return txt;
+  return d[d.length - 1][1];
+}
+function sliderMoved(key) {
+  const s = SCHEMA.find((x) => x.key === key), el = document.getElementById("set-" + key), out = document.getElementById("desc-" + key);
+  if (s && el && out) out.textContent = sliderText(s, el.value);
 }
 
 async function saveSettings() {
@@ -682,6 +758,16 @@ async function saveSettings() {
   document.getElementById("restartBanner").classList.toggle("hidden", !r.restart_needed);
   setTimeout(() => (msg.textContent = ""), 6000);
   if (out.admin_password !== undefined) { PW = out.admin_password; sessionStorage.setItem("pw", PW); }
+}
+
+async function stopStation() {
+  if (!confirm("Stop the station?\n\nThe music and the public stream stop, and this admin page closes (it can't be reached while the station is off).\n\n" +
+               "To start it again on the station PC: Start menu → Vibe Radio → Start station (or restart the PC).")) return;
+  try { await post("/api/stop"); } catch (e) {}
+  document.body.innerHTML = `<div class="wrap"><div class="card"><h2>The station is stopped</h2>
+    <p>Nothing is playing and this page won't work until the station is started again.</p>
+    <p>To start it: on the station PC, open the <b>Start menu → Vibe Radio → Start station</b> (it also starts by itself when the PC restarts).
+    Then reload this page.</p></div></div>`;
 }
 
 async function restart() {
@@ -800,6 +886,10 @@ async function finishSetup() {
   const m = document.getElementById("setupMsg");
   if (!FOLD || !FOLD.inc.length) { m.textContent = "Choose at least one folder first."; return; }
   let r = await post("/api/folders", { music_folders: FOLD.inc, exclude_folders: FOLD.exc });
+  if (r.ok && !document.getElementById("setupPlex").classList.contains("hidden")) {
+    const on = document.getElementById("setupPlexOn").checked;
+    r = await post("/api/settings", { plex_enabled: on, plex_info_enabled: on });
+  }
   if (r.ok) r = await post("/api/setup/finish");
   if (!r.ok) { m.textContent = "Problem: " + r.errors.join("; "); return; }
   m.textContent = "Scanning started!";
@@ -813,7 +903,9 @@ function renderLineup(items) {
   LINEUP = items;
   const tb = document.getElementById("lineup");
   if (!items.length) { tb.innerHTML = `<tr><td class="muted">Planning the next songs… (this takes a moment)</td></tr>`; return; }
-  tb.innerHTML = items.map((t, i) => `<tr>
+  const first = items[0] && items[0].locked ? 1 : 0;   // the song that's already starting can't be moved
+  const ins = (pos) => `<tr class="ins-row"><td colspan="3"><button class="ins-btn" onclick="insertDialog({position:${pos}})">+ Insert here</button></td></tr>`;
+  tb.innerHTML = items.map((t, i) => (i >= first ? ins(i) : "") + `<tr>
     <td class="muted" style="width:28px">${i + 1}</td>
     <td><b>${esc(t.title)}</b> <span class="muted">·</span> ${esc(t.artist)}
       <div class="muted" style="font-size:13px">${esc([t.album, t.year].filter(Boolean).join(" · "))}</div>
@@ -829,7 +921,52 @@ function renderLineup(items) {
       <option value="banalbum">Never play this album</option>
       <option value="boostartist">Boost this artist…</option>
       <option value="boostalbum">Boost this album…</option>
-    </select></td></tr>`).join("");
+    </select></td></tr>`).join("") + ins(items.length);
+}
+
+/* Insert a song anywhere in the line-up: from a song's Actions (pick the spot) or from "+ Insert here" (pick the song) */
+let INS = null;
+async function insertDialog(o) {
+  try { const st = await api("/api/status"); LINEUP = st.lineup || LINEUP; } catch (e) {}
+  INS = { song: o.song || null, position: o.position };
+  const D = document.getElementById("insDlg"), P = document.getElementById("insPos"), S = document.getElementById("insSearch");
+  const first = LINEUP[0] && LINEUP[0].locked ? 1 : 0;
+  let opts = "";
+  for (let k = first; k <= LINEUP.length; k++) {
+    const prev = LINEUP[k - 1];
+    const lab = k === first ? (prev ? `Next (after "${prev.title}", which is already starting)` : "Next")
+              : k === LINEUP.length ? `At the end (after "${prev.title}")` : `After song ${k}: "${prev.title}" by ${prev.artist}`;
+    opts += `<option value="${k}" ${k === (o.position ?? first) ? "selected" : ""}>${esc(lab)}</option>`;
+  }
+  P.innerHTML = opts || `<option value="0">Next</option>`;
+  document.getElementById("insTitle").textContent = INS.song ? `Add "${INS.song.title}" to the line-up` : "Insert a song here";
+  document.getElementById("insSong").classList.toggle("hidden", !!INS.song);
+  document.getElementById("insOk").classList.toggle("hidden", !INS.song);
+  document.getElementById("insResults").innerHTML = "";
+  S.value = "";
+  D.showModal();
+  if (!INS.song) S.focus();
+}
+let INS_T = null;
+function insFind() {
+  clearTimeout(INS_T);
+  INS_T = setTimeout(async () => {
+    const q = document.getElementById("insSearch").value, tb = document.getElementById("insResults");
+    if (q.trim().length < 2) { tb.innerHTML = ""; return; }
+    let rows = [];
+    try { rows = await api("/api/search?" + new URLSearchParams({ q, banned: "0" })); } catch (e) { return; }
+    rows = rows.filter((r) => !(r.banned || r.artist_banned || r.album_banned)).slice(0, 40);
+    for (const r of rows) ROWS[r.id] = r;
+    tb.innerHTML = rows.length ? rows.map((r) => `<tr onclick="insertNow(${r.id})"><td><b>${esc(r.title)}</b> <span class="muted">·</span> ${esc(r.artist)}
+        <div class="muted" style="font-size:12px">${esc([r.album, r.year].filter(Boolean).join(" · "))}</div></td></tr>`).join("")
+      : `<tr><td class="muted">No matches.</td></tr>`;
+  }, 250);
+}
+async function insertNow(id) {
+  const pos = parseInt(document.getElementById("insPos").value || "0", 10);
+  document.getElementById("insDlg").close();
+  await act(post("/api/lineup/insert", { id: id ?? INS.song.id, position: pos }));
+  setTimeout(load, 1500);
 }
 async function lineupAction(sel, i) {
   const a = sel.value; sel.value = "";
@@ -852,26 +989,6 @@ async function lineupAction(sel, i) {
 }
 
 /* ---------------- Library actions, boosts, connected tracks ---------------- */
-async function trackAction(sel, id, artistKey, albumKey, albumLabel, bannedView) {
-  const a = sel.value; sel.value = "";
-  if (!a) return;
-  if (a === "queue") { await post("/api/queue", { id }); alert("Lined up."); return; }
-  if (a === "ban" || a === "unban") await post("/api/ban_track", { id, banned: a === "ban" });
-  if (a === "banartist" || a === "unbanartist") await post("/api/ban_artist", { artist_key: artistKey, banned: a === "banartist" });
-  if (a === "boostartist" || a === "boostalbum") {
-    const v = prompt("Boost: how many times as often? (1 = normal, 2 = twice as often, up to 10)", "2");
-    if (v === null) return;
-    await post("/api/boost", a === "boostartist" ? { kind: "artist", key: artistKey, boost: parseFloat(v) || 1 }
-                                                 : { kind: "album", key: albumKey, label: albumLabel, boost: parseFloat(v) || 1 });
-    loadBoosts();
-  }
-  if (a === "pair" || a === "unpair") {
-    const r = await post("/api/pair", { first_id: id, enabled: a === "pair" });
-    if (!r.ok) alert(r.message || "Couldn't do that.");
-    loadPairs();
-  }
-  search(bannedView);
-}
 async function boostCurrent(kind) {
   if (!current) return;
   const c = current, isA = kind === "artist", old = isA ? c.artist_boost : c.album_boost;
@@ -902,6 +1019,41 @@ async function pairDecide(body) {
   const r = await post("/api/pairs/decide", body);
   toast(r.message || (r.ok ? "Done." : "That didn't work."), null, !r.ok);
   loadPairs();
+}
+async function plexUpload() {
+  const files = [...document.getElementById("plexFiles").files], out = document.getElementById("plexUp");
+  if (!files.length) { out.textContent = "Choose Track.tree, Mapping.db and com.plexapp.plugins.library.db."; return; }
+  for (const f of files) {
+    out.textContent = `Uploading ${f.name} (${(f.size / 1048576).toFixed(0)} MB)…`;
+    try {
+      const r = await fetch("/api/plex/upload?name=" + encodeURIComponent(f.name), { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: f });
+      const d = await r.json();
+      out.textContent = d.message;
+      if (!d.ok) return;
+    } catch (e) { out.textContent = "Couldn't reach the station: " + e.message; return; }
+  }
+}
+function plexLine(X) {
+  if (!X) return "";
+  if (!X.enabled) return "Switched off in Settings → Plex.";
+  if (X.running) return "Reading Plex's files…";
+  if (X.error) return `<span class="muted">${esc(X.error)}</span>`;
+  const parts = [];
+  if (X.read_at) parts.push(`${n(X.matched)} of your ${n(X.our_tracks)} songs have a sound fingerprint (Plex analysed ${n(X.plex_tracks)})`);
+  if (X.info) parts.push(`information: ${n(X.info.tracks_with_counts)} songs with play counts, ${n(X.info.artists_with_styles)} artists with genres/styles, ${n(X.info.artists_with_similar)} with similar artists`);
+  if (!parts.length) return "Not read yet.";
+  return parts.join("; ") + ` (read ${ago(X.info_at || X.read_at)} from ${esc(X.source)}).`;
+}
+async function importMbids() {
+  const f = document.getElementById("mbfile").files[0], out = document.getElementById("mbresult");
+  if (!f) { out.textContent = "Choose the database file first."; return; }
+  out.textContent = `Uploading ${f.name} (${(f.size / 1048576).toFixed(1)} MB) and matching artists…`;
+  try {
+    const r = await fetch("/api/import_mbids", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: f });
+    const d = await r.json();
+    out.textContent = d.message || (d.ok ? "Done." : "That didn't work.");
+    toast(d.message || "Done.", null, !d.ok);
+  } catch (e) { out.textContent = "Couldn't reach the station: " + e.message; }
 }
 async function findPairs() {
   const r = await post("/api/pairs/find", {});
@@ -990,12 +1142,36 @@ async function loadShows() {
     showKindChanged();
   }
 }
+let STYLES = null;
+async function loadStyles() {
+  if (STYLES) return;
+  try { STYLES = (await api("/api/styles")).styles; } catch (e) { return; }
+  document.getElementById("styleList").innerHTML = STYLES.map((t) =>
+    `<option value="${esc(t.tag)}">${esc(t.tag)} — ${n(t.artists)} artist${t.artists == 1 ? "" : "s"}, ${n(t.songs)} songs</option>`).join("");
+}
+async function showSize() {
+  const kind = document.getElementById("sh-kind").value, el = document.getElementById("sh-value"), out = document.getElementById("sh-size");
+  const value = el ? el.value.trim() : "";
+  if (!value) { out.textContent = ""; return; }
+  try {
+    const d = await api("/api/shows/size?" + new URLSearchParams({ kind, value }));
+    out.textContent = d.artists == null ? "" : `This show can draw on ${n(d.artists)} artist${d.artists == 1 ? "" : "s"} and ${n(d.songs)} songs: ${d.verdict}.` +
+      (d.artists && d.artists < 15 ? ` (With the ${d.cooldown_hours}-hour artist break, each artist can play about once per show.)` : "");
+  } catch (e) { out.textContent = ""; }
+}
+document.addEventListener("input", (e) => { if (e.target && e.target.id === "sh-value") { clearTimeout(window._ssz); window._ssz = setTimeout(showSize, 400); } });
+document.addEventListener("change", (e) => { if (e.target && (e.target.id === "sh-value" || e.target.id === "sh-kind")) showSize(); });
 function showKindChanged(value) {
   const kind = document.getElementById("sh-kind").value;
   const wrap = document.getElementById("sh-value-wrap");
   const v = value ?? "";
   if (kind === "genre") wrap.innerHTML = `Which genre<select id="sh-value">${SHOWMETA.genres.map((g) => `<option ${g === v ? "selected" : ""}>${esc(g)}</option>`).join("")}</select>`;
+  else if (kind === "style") {
+    wrap.innerHTML = `Which styles (comma-separated)<input id="sh-value" type="text" list="styleList" placeholder="post-punk, goth rock" value="${esc(v)}">`;
+    loadStyles();
+  }
   else if (kind === "decade") wrap.innerHTML = `Which decade<input id="sh-value" type="text" placeholder="1970" value="${esc(v)}">`;
+  else if (kind === "year") wrap.innerHTML = `Which year (or a range like 1977-1982)<input id="sh-value" type="text" placeholder="1979" value="${esc(v)}">`;
   else if (kind === "artist") wrap.innerHTML = `Which artist<input id="sh-value" type="text" placeholder="Muddy Waters" value="${esc(v)}">`;
   else wrap.innerHTML = `Which folder (full path)<input id="sh-value" type="text" placeholder="D:\\Music\\Blues" value="${esc(v)}">`;
 }
@@ -1105,6 +1281,10 @@ If your music drive is an external USB drive, keep its drive letter the same (Wi
 <ul>
   <li><b>Skip / Never play this song / Never play this artist:</b> buttons on the Status tab.</li>
   <li><b>Coming up:</b> the Status tab lists the next 5 songs, each with Skip, Never play this song/artist and Boost. Skipping one re-chooses the songs after it so the segues still fit. The very next song is locked about 20 seconds before it starts; skipping it then fades it out as soon as it begins. Requests, Play next and settings changes re-plan the list straight away.</li>
+  <li><b>Put a song anywhere in the line-up:</b> click <b>+ Insert here</b> between two songs on the Status tab and search for it, or choose <i>Actions → Add to line-up…</i> on any song in search or the library browser and pick the spot. The songs after it are re-chosen so the segues fit. Songs you add skip the artist cooldown.</li>
+  <li><b>Restart / Stop:</b> top right of the <i>On air</i> box. Restart drops the stream for a few seconds. Stop turns everything off (music, stream and this page) until you choose <i>Start menu → Vibe Radio → Start station</i> on the station PC, or the PC restarts.</li>
+  <li><b>Sliders in Settings:</b> each weighting has a plain label at both ends, a line saying what the current position means, the default and a reset link. Settings with units (seconds, hours, dB, ports) are number boxes.</li>
+  <li><b>Live albums:</b> <i>Settings → Flow → Live albums</i> sets how often songs from live albums play compared with studio songs (default 30%; <i>Never</i> leaves them out). An album counts as live when Plex marks it Live or its name says live, concert, unplugged or bootleg. For a live album you like, choose <i>Actions → Always allow this live album</i> in the library browser.</li>
   <li><b>Listening now</b> counts players actually receiving audio, and one player counts once even if it opens several connections. Paused or closed players drop off within about 20–30 seconds. Peak today is shown beside it.</li>
   <li><b>Undo a ban, or play a specific song next:</b> <b>Library &amp; boosts</b> tab. Search for it, browse to it, or click "Show banned". Every action also shows a message at the bottom of the page with an <b>Undo</b> button.</li>
   <li><b>Never play an album:</b> "Never play this album" is on the song on air, in Coming up, in search results and in the library browser. Banned albums are listed under the Boost list with an Unban button. Unlike excluding a folder, a banned album stays in your library (searchable, in Stats) and works however your folders are organized.</li>
@@ -1117,7 +1297,7 @@ If your music drive is an external USB drive, keep its drive letter the same (Wi
 
 <h3>Common adjustments</h3>
 <ul>
-  <li><b>Too many/too few hits:</b> <i>Settings → Popularity → Share of popular tracks</i> (0.7 = 70% hits).</li>
+  <li><b>Too many/too few hits:</b> <i>Settings → Popularity → Share of popular tracks</i> (the line under the slider says what share are hits).</li>
   <li><b>Stays in one style too long / jumps around too much:</b> <i>Settings → Flow → Max songs in a row from one genre</i> and <i>Genre-change push</i>. <b>Genre jump size</b> decides how far one step can go: the station knows which genre groups are neighbours (punk ↔ rock ↔ blues ↔ soul…) and, the higher this is, the more it moves to a neighbour so big changes happen over two or three songs. 0 = anything can follow anything; 1 = neighbours only whenever possible.</li>
   <li><b>Artist repeats too soon:</b> <i>Settings → Rotation → Artist cooldown</i>.</li>
   <li><b>Crossfades too long or short:</b> <i>Settings → Transitions</i>.</li>
@@ -1158,7 +1338,8 @@ Tracks titled "Intro", "Skit", "Interview" and so on are skipped. Edit the word 
 <p>Songs whose title, album, genre or folder mention Christmas, holidays and so on (editable word list, plus optional holiday folders) play only between the season dates (default Nov 25 – Dec 31), with a boost during the season. Turn it off in <i>Settings → Holiday music</i> to treat them like any other song.</p>
 
 <h3>Scheduled shows</h3>
-<p>On the <b>Shows</b> tab, add recurring blocks like "Blues Hour, Sundays 20:00–21:00". During a show, most songs (the share you choose, e.g. 80%) come from the chosen genre, decade, artist or folder, and the show's name appears on the public page. Shows can cross midnight (e.g. 23:00–01:00). The genre push is paused during genre and artist shows.</p>
+<p>On the <b>Shows</b> tab, add recurring blocks like "Blues Hour, Sundays 20:00–21:00". During a show, most songs (the share you choose, e.g. 80%) come from the chosen genre, style, decade, year (one year like 1979, or a range like 1977-1982, using the original release year in your tags), artist or folder, and the show's name appears on the public page. Shows can cross midnight (e.g. 23:00–01:00). The genre push is paused during genre, style and artist shows.</p>
+<p><b>Style shows</b> use detailed genre tags instead of the 15 broad groups: choose "a style" and type one or more tags separated by commas (e.g. <i>post-punk, goth rock, deathrock</i>). The suggestion list shows the tags found in your library with how many artists have each. A song qualifies if its artist has any of the tags. Below the form, the page says how many artists and songs the show can draw on: the 3-hour artist break still applies, so an hour (about 15 songs) needs at least 15 different artists, or the show mixes in other music. Tags come from ListenBrainz/MusicBrainz and your files' genre tags, so the list grows as lookups finish.</p>
 
 <h3>Time-of-day moods</h3>
 <p>Off by default. Turn it on in <i>Settings → Time of day</i> to favor calmer songs late at night and livelier ones in the morning (hours and strength adjustable). Calmer/livelier is judged from the audio analysis (tempo, busyness, brightness).</p>
@@ -1206,7 +1387,14 @@ After the first visit, the browser remembers the key. In media players use <code
   <li><b>"Failed to analyze" songs</b> are usually damaged files and are skipped. <i>Status → Retry failed analyses</i> tries them again.</li>
   <li><b>Song list rebuilds:</b> the station keeps its song list in memory and rebuilds it in the background (after admin changes straight away; after new analysis or popularity results at most every 15 minutes). Music and the line-up never wait for a rebuild, and bans take effect immediately. The Status tab shows how long the last rebuild took; the log line "Song list built in … (reading the database … s)" shows where the time went.</li>
   <li><b>Starting up:</b> the station keeps a copy of its song list, so after a restart music is back in a few seconds; the full list is then rebuilt in the background. The very first start (or the first after changing certain settings) reads the whole library and can take a minute or more on a big collection. The Status tab shows "Starting up" meanwhile. Scanning, analysis and lookups wait until music is playing.</li>
-  <li><b>Popularity lookups</b> run in two lanes: a fast Deezer lane gives every artist a popularity score soon, and a slower MusicBrainz lane (about one request a second, MusicBrainz's limit) adds genres and ListenBrainz rankings. If MusicBrainz says "slow down", that lane pauses a minute and the artist is tried again about 6 hours later. <b>"Network problem":</b> the station retries every 15 minutes by itself. If <b>ListenBrainz</b> is busy (empty replies, dropped connections), only ListenBrainz gets a 20-minute rest; Deezer lookups carry on, and the artists it missed are checked on ListenBrainz again about 6 hours later.</li>
+  <li><b>Import MusicBrainz IDs</b> (Library &amp; boosts tab): pick another program's database (such as <code>musictracker.db</code>) and the station takes its confirmed artist IDs. Those artists then get detailed genre tags from ListenBrainz in batches of 25 and ListenBrainz popularity, without the slow MusicBrainz lookups. Imported IDs replace the station's own guesses where they differ.</li>
+  <li><b>Plex (optional):</b> if you run Plex Media Server, Vibe Radio can read, read-only, what Plex knows. Two switches in <i>Settings → Plex</i>:
+    <b>Use Plex's information</b>: Plex's play count for each song (popularity, ranked within each artist), artists' MusicBrainz IDs (those artists skip the slow MusicBrainz lookups), genres and styles of artists and albums (they steer the flow, fill missing genres and appear in the style suggestions for shows), similar artists (a move to one counts as a natural next step) and album types (Compilation, Live). Plex's broad genres (Pop/Rock, Rap…) only set the broad group; styles (Hardcore Punk, Post-Punk…) are what make artists count as alike. When Plex corrects an artist's MusicBrainz ID, ListenBrainz is asked again with it. Deezer, ListenBrainz and MusicBrainz then only fill what Plex doesn't know; on a new install they wait until Plex has been read after the first scan (later rescans don't hold Plex's information up; <i>Read Plex's files now</i> always reads straight away).
+    <b>Use Plex's sound fingerprints</b> (Plex Pass sonic analysis): how each song sounds (about 50 numbers covering instruments, distortion, vocals, production), so a song with horns and clean guitar isn't followed by one with screaming and distortion; <i>Settings → Flow → Sound-alike weight</i> sets how much it counts (a slider; the default is fairly low because it is strong).
+    Plex on this PC is found automatically (or set <i>Settings → Plex → Plex data folder</i>). Plex on another computer: upload <code>com.plexapp.plugins.library.db</code> (and <code>Track.tree</code> + <code>Mapping.db</code> for the fingerprints) on the Library tab and turn on "Plex is on another computer". Songs are matched by file path (or artist folder, album folder and file name), artists by name. The station re-reads Plex after scans that find new songs, daily, and hourly for new fingerprints. Without Plex, nothing changes.</li>
+  <li><b>Detailed genres in the flow:</b> besides the 15 broad groups, the station uses each artist's detailed tags (post-punk, noise rock, goth rock…). Artists that share tags (rare ones count more) follow each other more easily, and a step between broad groups counts as close when the two artists share tags. Songs with no genre at all take the most common genre of their album.</li>
+  <li><b>Database busy:</b> if anything holds the database for more than 10 seconds, the log says what ("SLOW DATABASE WRITE"), and if something has to wait over a minute the log gets a hang report showing every part of the station. Popularity lookups carry on by themselves after such a delay; the Status tab shows if a lookup lane had to restart.</li>
+  <li><b>Popularity lookups</b> run in two lanes: a fast Deezer lane gives every artist a popularity score soon, and a slower MusicBrainz lane (about one request a second, MusicBrainz's limit) adds genres and ListenBrainz rankings. Only artists with at least <i>Settings → Popularity → Look up on MusicBrainz only artists with at least this many songs</i> (default 3) go through MusicBrainz; the rest still get a Deezer score. If MusicBrainz says "slow down", that lane pauses a minute and the artist is tried again about 6 hours later. <b>"Network problem":</b> the station retries every 15 minutes by itself. If <b>ListenBrainz</b> is busy (empty replies, dropped connections), only ListenBrainz gets a 20-minute rest; Deezer lookups carry on, and the artists it missed are checked on ListenBrainz again about 6 hours later.</li>
   <li><b>Freezes:</b> if the station stops answering or the music stops for about 30 seconds, it writes a <b>HANG REPORT</b> to the log showing what each part of the program was doing. Send that part of the log if you need help. Python crashes are written to <code>data\\logs\\crash.txt</code>.</li>
   <li><b>Firewall "could not update":</b> run <code>VibeRadio-Setup.exe</code> again. Reinstalling is safe and keeps your settings and library.</li>
   <li><b>Start completely fresh:</b> choose <i>Stop station</i>, delete the <code>data</code> folder in the Vibe Radio folder, then choose <i>Start station</i>. You'll see the folder setup screen again.</li>
@@ -1222,6 +1410,18 @@ setInterval(() => { if (!document.getElementById("tab-status").classList.contain
   <select id="gdSel" style="width:100%"></select>
   <div class="row" style="justify-content:flex-end;gap:8px;margin-top:14px">
     <button class="b" value="cancel">Cancel</button><button class="b primary" value="ok">Save</button></div>
+</form></dialog>
+<dialog id="insDlg"><form method="dialog" onsubmit="return false">
+  <h3 style="margin:0 0 10px" id="insTitle">Insert a song</h3>
+  <label class="muted" style="font-size:13px">Where</label>
+  <select id="insPos" style="width:100%;margin:4px 0 10px"></select>
+  <div id="insSong"><input id="insSearch" type="search" placeholder="Search artist, title or album…" oninput="insFind()" style="width:100%">
+    <div style="max-height:320px;overflow:auto;margin-top:8px"><table><tbody id="insResults"></tbody></table></div>
+    <p class="muted" style="font-size:12px;margin:6px 0 0">Click a song to put it there.</p></div>
+  <p class="muted" style="font-size:12px;margin:10px 0 0">The songs after it are chosen again so the segues fit. Songs you add skip the artist cooldown.</p>
+  <div class="row" style="justify-content:flex-end;gap:8px;margin-top:14px">
+    <button class="b" type="button" onclick="document.getElementById('insDlg').close()">Cancel</button>
+    <button class="b primary" type="button" id="insOk" onclick="insertNow()">Add</button></div>
 </form></dialog>
 </body>
 </html>

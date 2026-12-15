@@ -32,6 +32,7 @@ _LIVE = re.compile(r"\b(live|concert|unplugged|in concert|bootleg)\b", re.I)
 
 CANDIDATE_SQL = """
 SELECT a.id AS first_id, b.id AS second_id, a.path AS a_path, b.path AS b_path, a.album AS album,
+       COALESCE((SELECT types FROM album_plex ap WHERE ap.album_key = a.album_key), '') AS album_types,
        a.loudness AS a_loud, b.loudness AS b_loud
 FROM tracks a JOIN tracks b
   ON a.album_key = b.album_key AND COALESCE(a.disc_no, 1) = COALESCE(b.disc_no, 1) AND b.track_no = a.track_no + 1
@@ -128,8 +129,10 @@ def find_suggestions(state, stop_event=None, skip_live=True, limit_seconds=None)
     conn = db.connect()
     cands = conn.execute(CANDIDATE_SQL).fetchall()
     if skip_live:
-        live = [r for r in cands if _LIVE.search(r["album"] or "")]
-        cands = [r for r in cands if not _LIVE.search(r["album"] or "")]
+        def is_live(r):     # by the album's name, or Plex's album type
+            return bool(_LIVE.search(r["album"] or "")) or "live" in (r["album_types"] or "").lower().split("; ")
+        live = [r for r in cands if is_live(r)]
+        cands = [r for r in cands if not is_live(r)]
         if live:
             now = time.time()
             db.write(lambda c: c.executemany("INSERT OR IGNORE INTO pair_checks VALUES (?,?,0,NULL,?)",

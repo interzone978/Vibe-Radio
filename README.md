@@ -122,6 +122,8 @@ If you changed the public port, update the port forward on your router to match.
 
 Every setting is on the admin page under **Settings**. Most changes take effect right away; ports, bitrate and the public page folder need a restart (there's a button for that). The settings are also stored in `data\settings.json`.
 
+Weightings are **sliders** with a plain label at each end. Under each slider a line says what the current position means (for example *"Live songs play 30% as often as studio songs"*), plus the default and a **reset** link. Settings with units (seconds, hours, dB, ports) stay number boxes.
+
 These are the main ones:
 
 | Setting | Default | What it does |
@@ -129,17 +131,28 @@ These are the main ones:
 | Artist cooldown | 3 hours | Minimum time before an artist plays again |
 | Song cooldown | 3 days | Minimum time before the same song plays again |
 | Album cooldown | off | Useful for compilations |
-| Share of popular tracks | 0.7 | About 70% hits, 30% deep cuts |
-| What counts as a hit | 0.5 | Raise it to count only each artist's very biggest songs |
+| Share of popular tracks | about 70% | The rest are deep cuts |
+| What counts as a hit | balanced | Slide right to count only each artist's very biggest songs |
 | Max songs in a row from one genre | 3 | After this, the station is strongly pushed into another genre |
-| Genre-change / era-change push | 0.6 / 0.3 | How hard it pushes the station to keep moving |
+| Genre-change / era-change push | moves on after a few songs / gentle | How hard it pushes the station to keep moving |
+| Live albums | 30% | How often songs from live albums play compared with studio songs (slide to *Never* to leave them out) |
 | Segue weights | – | How much energy, tempo, brightness, rhythm and key matter when matching songs |
-| Randomness | 0.15 | Raise it for less predictable choices |
+| Randomness | a little variety | Slide right for less predictable choices |
 | Crossfade lengths, gap, target loudness | – | Fine-tuning for how transitions sound |
+
+**Live albums:** an album counts as live when Plex marks it *Live* or its name says live, concert, unplugged or bootleg. For a live album you like, open it in the library browser and choose **Actions → Always allow this live album**: it then plays like a studio album (undo with *Treat as a live album again*).
 
 The Status tab shows **Listening now** (players actually receiving audio) with today's peak, and **Coming up**: the next 5 songs, each with Skip, Never play this song/artist and Boost. Skipping a planned song re-chooses the ones after it so the segues still fit.
 
-The admin page also lets you **skip** the current song, **ban** a song or an artist (and undo bans), search your library and queue a song with **Play next**, rescan the library, and see the progress of analysis and popularity lookups.
+**Restart** and **Stop** are at the top right of the *On air* box. Restart drops the stream for a few seconds. Stop turns the station off completely (music, stream and the admin page) until you choose **Start menu → Vibe Radio → Start station** on the station PC, or the PC restarts; it asks first.
+
+**Putting a song anywhere in the line-up:**
+- On the Status tab, click **+ Insert here** between two songs, search, and click the song.
+- In search results or the library browser, choose **Actions → Add to line-up…** and pick the spot (next, after song 2, 3, 4…, or at the end).
+
+The songs after it are chosen again so the segues fit around it. Songs you add yourself skip the artist cooldown. **Play next** still works as before.
+
+The admin page also lets you **skip** the current song, **ban** a song or an artist (and undo bans), search your library, rescan the library, and see the progress of analysis and popularity lookups. The admin page is never kept in your browser's cache, so after an update a normal reload shows the new version.
 
 ---
 
@@ -150,7 +163,39 @@ The admin page also lets you **skip** the current song, **ban** a song or an art
 - **Admin page away from home:** use Tailscale (free). See the Help tab. Never forward the admin port.
 - **Connected tracks** rely on correct track numbers in your tags.
 - **Startup:** the station keeps a copy of its song list (`data\songlist.cache`), so after a restart music is back within seconds. Scanning, analysis and lookups start once music is playing.
-- **Hang reports:** if the station stops answering or the audio stops for ~30 seconds, a "HANG REPORT" showing what every part was doing is written to `data\logs\station.log`.
+- **Hang reports:** if the station stops answering or the audio stops for ~30 seconds, a "HANG REPORT" showing what every part was doing is written to `data\logs\station.log`. Anything that holds the database for more than 10 seconds is logged as "SLOW DATABASE WRITE".
+- **Popularity lookups** run in lanes: Deezer (fast, every artist), MusicBrainz (about one request a second; only artists with at least 3 songs, adjustable) and ListenBrainz genre tags (25 artists per request). They carry on by themselves after network or database trouble.
+- **Import MusicBrainz IDs** (Library & boosts tab): another program's database of confirmed artist IDs, such as `musictracker.db`, saves the slow MusicBrainz lookups. Only its artist list is read.
+- **Style shows:** a scheduled show can play from detailed tags ("post-punk, goth rock") instead of a broad genre.
+- **Year shows:** a scheduled show can play from one year (`1979`) or a few years (`1977-1982`) instead of a whole decade. It uses the original release year in your tags; the size line in the show editor says how many songs match.
+
+## Optional: Plex
+
+**This is optional.** Vibe Radio works fully without Plex; if you already run **Plex Media Server**, the station can read what Plex knows and skip most of the slow online lookups. Everything is read **read-only**: nothing in Plex is changed.
+
+On a new install, the first-run screen shows **Use Plex's information** (ticked) when Plex is found on the PC; untick it to leave Plex out. Later, **Settings → Plex** has two separate switches:
+
+- **Use Plex's information**, read from Plex's library database:
+  - **Popularity:** Plex's play count for each song, ranked within each artist (for artists with only one or two songs, the count itself). Deezer and ListenBrainz only fill songs Plex has no count for.
+  - **MusicBrainz IDs** for artists. Artists with an ID and genres from Plex skip the slow MusicBrainz lookups. When Plex gives an artist a new or corrected ID, its ListenBrainz genres and ranking are looked up again with it.
+  - **Genres and styles** for artists and albums (for example *Punk/New Wave*, *Hardcore Punk*). They steer the flow, fill songs with no genre, and appear in the **style** suggestions for scheduled shows. Plex's very broad genres (*Pop/Rock*, *Rap*, *Electronic*…) only decide the broad genre group; two artists don't count as alike just because both are "Pop/Rock". Styles come before genres, so *Hardcore Punk* decides the group rather than *Pop/Rock*.
+  - **Similar artists:** moving to an artist Plex lists as similar counts as a natural next step.
+  - **Album types:** albums Plex marks as *Compilation* or *Live* are treated as such (compilation copies of songs, and no connected-track suggestions on live albums).
+  - On a new install, Plex's information is read once the first library scan is done (there's nothing to match before that), and the online lookups wait for it so they only do what's left. Later rescans don't hold it up.
+  - Artists that Plex no longer lists, or that no longer match, lose their old Plex genres and similar artists at the next read.
+- **Use Plex's sound fingerprints** (needs **Plex Pass** with **sonic analysis** turned on for your music library): Plex has listened to every song and stored a fingerprint of how it sounds (about 50 numbers: instruments, distortion, vocals, production). Each next song then also has to *sound* like a natural follow-on, not just match in loudness, tempo and key. **Settings → Flow → Sound-alike weight** (a slider from *Ignore* to *Very strong*; the default is fairly low because it is strong, so small moves go a long way).
+
+**Where the station reads from** (in Plex's data folder, usually `C:\Users\<you>\AppData\Local\Plex Media Server`, found automatically; otherwise set **Settings → Plex → Plex data folder**), all in `Plug-in Support\Databases`:
+- `com.plexapp.plugins.library.db`: Plex's library (needed for both)
+- `Music Analysis <n>\Track.tree` and `Mapping.db`: the sound fingerprints
+
+**Plex on another computer:** copy those files from the Plex computer, upload them on the **Library & boosts** tab (Plex → "Plex is on another computer"; the library database alone is enough for the information), and turn on **Settings → Plex → Plex is on another computer**. Upload them again after Plex has added or analysed music.
+
+**Matching:** songs are matched to Plex by file path, or by artist folder, album folder and file name when Plex sees the music through a different drive letter or network path; artists by name. Songs Plex doesn't know are handled as before. The station checks Plex every hour for new sound fingerprints, re-reads Plex's information after a scan finds new songs and once a day, and **Read Plex's files now** on the Library tab reads everything straight away. The Status tab shows what was found.
+
+## Updating
+
+Most updates come as a small **patch zip** (for example `VibeRadio-Patch-1.0.10-to-1.0.11.zip`): unzip it, right-click **Apply-Patch.bat** → **Run as administrator**. It stops the station, checks the installed version (the `VERSION` file in the Vibe Radio folder), backs up the files it replaces into `patch-backup`, copies the new ones in and starts the station again. A patch only applies to the version it was made for; otherwise use the full installer (Build-Setup.bat), which also keeps all your data.
 
 ## Redesigning the public page
 
@@ -162,11 +207,12 @@ To keep the original, copy the folder (e.g. to `web\mytheme`), edit the copy, an
 
 ## How it picks songs
 
-1. **Hard rules first:** it filters out anything that breaks the artist, song or album cooldowns, plus banned songs and artists, and very short or very long tracks.
-2. **Hit or deep cut:** about 70% of the time it picks from each artist's best-known songs and otherwise from the rest. Popularity comes from Deezer and ListenBrainz rankings, both free with no account needed. Artists neither service knows are treated as fair game for either slot.
+1. **Hard rules first:** it filters out anything that breaks the artist, song or album cooldowns, plus banned songs and artists, and very short or very long tracks. Songs on live albums get fewer chances (Settings → Flow → Live albums).
+2. **Hit or deep cut:** about 70% of the time it picks from each artist's best-known songs and otherwise from the rest. Popularity comes from Plex's play counts if you use Plex, otherwise (and for anything Plex doesn't know) from Deezer and ListenBrainz rankings, both free with no account needed. Artists neither service knows are treated as fair game for either slot.
 3. **Segue score:** it compares how the current song *ends* with how each candidate *begins*: loudness after leveling, tempo (half/double time counts as close), brightness, how busy it is, and musical key.
-4. **Keep moving:** candidates in the same genre as the last few songs lose points, and after 3 in a row they lose a lot. The same applies, more gently, to staying in one decade. That's how it can go Van Halen → Big Black → Muddy Waters without a jarring jump: each step is close in feel, while the genre keeps changing.
-5. It picks randomly among the top few, so the station doesn't get predictable.
+4. **Sounds alike (optional, with Plex):** if Plex's sound fingerprints are available, candidates that sound like the current song overall score higher and ones that sound nothing like it score lower. Artists Plex lists as similar to the current one count as a close step too.
+5. **Keep moving:** candidates in the same genre as the last few songs lose points, and after 3 in a row they lose a lot. The same applies, more gently, to staying in one decade. Moves go preferably to a neighbouring genre (punk ↔ rock ↔ blues…) and between artists that share detailed tags (post-punk, noise rock…), so big changes of style happen over two or three songs. That's how it can go Van Halen → Big Black → Muddy Waters without a jarring jump: each step is close in feel, while the genre keeps changing.
+6. It picks randomly among the top few, so the station doesn't get predictable.
 
 **Transitions** depend on how the songs actually end and start:
 
@@ -180,7 +226,7 @@ To keep the original, copy the folder (e.g. to `web\mytheme`), edit the copy, an
 
 All tracks are leveled to the same loudness, and silence at the start and end is trimmed. Hidden tracks after long silences are skipped.
 
-Genres come from your tags. Where a tag is missing or unhelpful, the artist's genre from MusicBrainz is used.
+Genres come from your tags. Where a tag is missing or unhelpful, the artist's genre tags from ListenBrainz/MusicBrainz are used, and a song with no genre at all takes the most common genre of its album. You can also set an artist's or album's genre yourself in the library browser.
 
 ---
 
