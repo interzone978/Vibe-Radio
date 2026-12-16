@@ -85,6 +85,15 @@
   .agrid button.is-banned { opacity:.5; text-decoration:line-through; }
   .tag.genre { background:#e0f2fe; color:#075985; cursor:help; }
   .ban-h td { font-weight:600; padding-top:14px; }
+  .whytag { text-decoration:none; cursor:pointer; } .whytag:hover { text-decoration:underline; }
+  dialog#whyDlg { border:1px solid var(--line); border-radius:12px; padding:18px; max-width:560px; width:94vw; }
+  dialog#whyDlg::backdrop { background:rgba(0,0,0,.25); }
+  .wf { display:grid; grid-template-columns: 1fr 120px; gap:4px 12px; align-items:center; margin:8px 0; }
+  .wf .nm { font-weight:600; font-size:14px; } .wf .nt { grid-column:1 / 2; font-size:13px; color:var(--muted); margin-top:-2px; }
+  .wbar { position:relative; height:10px; background:#eee; border-radius:5px; grid-row: span 2; }
+  .wbar .mid { position:absolute; left:50%; top:-2px; bottom:-2px; width:1px; background:#999; }
+  .wbar .f { position:absolute; top:0; bottom:0; border-radius:5px; }
+  .wbar .f.up { background:#3a9d5d; left:50%; } .wbar .f.down { background:#d0583f; right:50%; }
   dialog#genreDlg, dialog#insDlg { border:1px solid var(--line); border-radius:12px; padding:18px; max-width:380px; }
   dialog#insDlg { max-width:520px; width:92vw; }
   dialog#genreDlg::backdrop, dialog#insDlg::backdrop { background:rgba(0,0,0,.25); }
@@ -255,7 +264,8 @@
         <label>Ends<input id="sh-end" type="time" value="21:00"></label>
         <label>Plays from<select id="sh-kind" onchange="showKindChanged()"><option value="genre">a genre</option><option value="style">a style (detailed tags)</option><option value="decade">a decade</option><option value="year">a year (or a few years)</option><option value="artist">an artist</option><option value="folder">a folder</option></select></label>
         <label id="sh-value-wrap">Which<input id="sh-value" type="text"></label>
-        <label>Share of songs (0–1)<input id="sh-share" type="number" min="0" max="1" step="0.05" value="0.8"></label>
+        <label>Share of songs<input id="sh-share" type="range" min="0.1" max="1" step="0.05" value="0.8" oninput="shareMoved()">
+          <span id="sh-share-desc" class="muted" style="font-size:12px">80% of songs fit the show</span></label>
       </div>
       <div id="sh-size" class="muted" style="font-size:13px;margin-top:6px"></div>
       <datalist id="styleList"></datalist>
@@ -384,7 +394,7 @@ async function load() {
       ${s.now.likes ? `<span class="tag">♥ ${s.now.likes}</span>` : ""}
       ${s.now.artist_boost != 1 ? `<span class="tag">artist boost ×${s.now.artist_boost}</span>` : ""}
       ${s.now.album_boost != 1 ? `<span class="tag">album boost ×${s.now.album_boost}</span>` : ""}
-      ${s.now.reason ? `<span class="tag">why: ${esc(s.now.reason)}</span>` : ""}</div>`;
+      ${s.now.reason ? `<a href="#" class="tag whytag" title="Why this song?" onclick="showWhy(${s.now.id});return false">why: ${esc(s.now.reason)}</a>` : ""}</div>`;
   } else if (!s.on_air) {
     now.className = "muted";
     const SL = s.songlist || {};
@@ -910,7 +920,7 @@ function renderLineup(items) {
     <td><b>${esc(t.title)}</b> <span class="muted">·</span> ${esc(t.artist)}
       <div class="muted" style="font-size:13px">${esc([t.album, t.year].filter(Boolean).join(" · "))}</div>
       <div style="margin-top:4px">${t.locked ? `<span class="tag new">${t.skip_pending ? "will be skipped as it starts" : "starting soon"}</span>` : ""}
-        ${t.reason ? `<span class="tag">why: ${esc(t.reason)}</span>` : ""}${t.is_new ? '<span class="tag new">new release</span>' : ""}
+        ${t.reason ? `<a href="#" class="tag whytag" title="Why this song?" onclick="showWhy(${t.id});return false">why: ${esc(t.reason)}</a>` : ""}${t.is_new ? '<span class="tag new">new release</span>' : ""}
         ${t.pair_next ? '<span class="tag">→ connected to the next song</span>' : ""}
         ${t.artist_boost != 1 ? `<span class="tag">artist ×${t.artist_boost}</span>` : ""}${t.album_boost != 1 ? `<span class="tag">album ×${t.album_boost}</span>` : ""}</div></td>
     <td style="width:210px"><select onchange="lineupAction(this, ${i})">
@@ -922,6 +932,46 @@ function renderLineup(items) {
       <option value="boostartist">Boost this artist…</option>
       <option value="boostalbum">Boost this album…</option>
     </select></td></tr>`).join("") + ins(items.length);
+}
+
+function shareMoved() {
+  const v = parseFloat(document.getElementById("sh-share").value || "0.8");
+  document.getElementById("sh-share-desc").textContent = Math.round(v * 100) + "% of songs fit the show" + (v >= 1 ? " (all of them)" : "");
+}
+
+/* "Why this song?": what got a song picked, compared with the other songs it was chosen from */
+async function showWhy(id) {
+  const D = document.getElementById("whyDlg"), B = document.getElementById("whyBody");
+  const row = [current, ...(LINEUP || [])].find((x) => x && x.id === id) || {};
+  document.getElementById("whyTitle").textContent = row.title ? `Why "${row.title}"?` : "Why this song?";
+  B.innerHTML = '<p class="muted">Loading…</p>';
+  D.showModal();
+  let d;
+  try { d = await api("/api/why?id=" + id); } catch (e) { B.innerHTML = '<p class="muted">Couldn\'t load the details.</p>'; return; }
+  const prev = d.prev ? `<p class="muted" style="margin:0 0 8px">After "${esc(d.prev.title)}" by ${esc(d.prev.artist)}${d.join_kind ? ` · join: ${esc(d.join_kind)}` : ""}</p>` : "";
+  const plain = { connected: "It's the next of a set of connected tracks, so it always follows the one before.",
+                  queued: "Added by you (Play next or Add to line-up), so it skipped the usual choosing.",
+                  request: "Requested by a listener.", unknown: "No details were kept for this song.",
+                  none: "The details are only kept for the line-up and the last songs played (and not across a restart)." };
+  if (d.kind !== "pick") { B.innerHTML = prev + `<p>${plain[d.kind] || plain.unknown}</p>`; return; }
+  const max = Math.max(0.01, ...d.factors.map((f) => Math.abs(f.value)));
+  const fac = d.factors.map((f) => {
+    const w = Math.min(50, (Math.abs(f.value) / max) * 50);
+    const cls = f.value >= 0 ? "up" : "down";
+    const word = Math.abs(f.value) < max * 0.08 ? "about average" : f.value > 0 ? "helped" : "held back";
+    return `<div class="wf"><div class="nm">${esc(f.label)} <span class="muted" style="font-weight:400">· ${word}</span></div>
+      <div class="wbar"><div class="mid"></div><div class="f ${cls}" style="width:${w}%"></div></div>
+      <div class="nt">${esc(f.note || "")}</div></div>`;
+  }).join("");
+  const ex = (d.extras || []).map((x) => `<li>${esc(x)}</li>`).join("");
+  const run = (d.runners || []).map((r) => `<li>${esc(r.title)} · ${esc(r.artist)}</li>`).join("");
+  B.innerHTML = prev + `<p style="font-size:15px">${esc(d.summary)}</p>
+    <p class="muted" style="font-size:12px;margin:-4px 0 6px">Bars compare this song with the other ${d.considered - 1} songs it was chosen from: green helped it, red held it back.</p>
+    ${fac}
+    ${ex ? `<h4 style="margin:12px 0 4px">Before the choosing</h4><ul style="margin:0;padding-left:18px;font-size:13px">${ex}</ul>` : ""}
+    <h4 style="margin:12px 0 4px">Chosen from ${d.considered} songs</h4>
+    <p style="font-size:13px;margin:0">It scored ${d.rank === 1 ? "best" : "#" + d.rank}${d.rank > 1 ? " (the station picks among the top few, so the best score doesn't always win)" : ""}.</p>
+    ${run ? `<p style="font-size:13px;margin:6px 0 2px">Runners-up:</p><ul style="margin:0;padding-left:18px;font-size:13px">${run}</ul>` : ""}`;
 }
 
 /* Insert a song anywhere in the line-up: from a song's Actions (pick the spot) or from "+ Insert here" (pick the song) */
@@ -1184,6 +1234,7 @@ function editShow(id) {
   document.getElementById("sh-end").value = sh.end;
   document.getElementById("sh-kind").value = sh.kind;
   document.getElementById("sh-share").value = sh.share;
+  shareMoved();
   showKindChanged(sh.value);
   const days = (sh.days || "").split(",");
   document.querySelectorAll("#sh-days input").forEach((c) => (c.checked = days.includes(c.value)));
@@ -1261,7 +1312,7 @@ If your music drive is an external USB drive, keep its drive letter the same (Wi
 <h3>Changing the port</h3>
 <ol>
   <li>Go to <b>Settings → Stream</b> and change <b>Public port</b> (for listeners) and/or <b>Admin port</b> (this page). Use a number between 1024 and 65535 that nothing else uses, e.g. 8080 or 8500.</li>
-  <li>Click <b>Save settings</b>, then <b>Restart station</b>.</li>
+  <li>Click <b>Save settings</b>, then <b>Restart</b> (top of the Status tab, or the yellow banner).</li>
   <li>The Windows Firewall is updated automatically on restart. The Status tab shows the result on the "Firewall" line.</li>
   <li>If you changed the public port, <b>update the port forward on your router</b> to the new number, and give listeners the new address.</li>
   <li>If you changed the admin port, this page moves to the new port after the restart. You're redirected automatically.</li>
@@ -1281,10 +1332,11 @@ If your music drive is an external USB drive, keep its drive letter the same (Wi
 <ul>
   <li><b>Skip / Never play this song / Never play this artist:</b> buttons on the Status tab.</li>
   <li><b>Coming up:</b> the Status tab lists the next 5 songs, each with Skip, Never play this song/artist and Boost. Skipping one re-chooses the songs after it so the segues still fit. The very next song is locked about 20 seconds before it starts; skipping it then fades it out as soon as it begins. Requests, Play next and settings changes re-plan the list straight away.</li>
+  <li><b>Why this song?</b> Click the <i>why:</i> tag on the song playing or any upcoming song to see what got it picked: each part of the choice with a bar (green helped, red held it back, compared with the other songs it was chosen from), plus boosts, shows, live albums and the runners-up. Kept for the line-up and the last songs played.</li>
   <li><b>Put a song anywhere in the line-up:</b> click <b>+ Insert here</b> between two songs on the Status tab and search for it, or choose <i>Actions → Add to line-up…</i> on any song in search or the library browser and pick the spot. The songs after it are re-chosen so the segues fit. Songs you add skip the artist cooldown.</li>
   <li><b>Restart / Stop:</b> top right of the <i>On air</i> box. Restart drops the stream for a few seconds. Stop turns everything off (music, stream and this page) until you choose <i>Start menu → Vibe Radio → Start station</i> on the station PC, or the PC restarts.</li>
   <li><b>Sliders in Settings:</b> each weighting has a plain label at both ends, a line saying what the current position means, the default and a reset link. Settings with units (seconds, hours, dB, ports) are number boxes.</li>
-  <li><b>Live albums:</b> <i>Settings → Flow → Live albums</i> sets how often songs from live albums play compared with studio songs (default 30%; <i>Never</i> leaves them out). An album counts as live when Plex marks it Live or its name says live, concert, unplugged or bootleg. For a live album you like, choose <i>Actions → Always allow this live album</i> in the library browser.</li>
+  <li><b>Live albums:</b> <i>Settings → Flow → Live albums</i> sets how often songs from live albums play compared with studio songs (default 30%; <i>Never</i> leaves them out). An album counts as live when Plex marks it Live or its name clearly says so ("Live at…", "(Live)", "Live!", "in Concert", "Unplugged", "Bootleg"); a title like <i>Live Through This</i> doesn't count. If an album is marked live by mistake, or is a live album you like, choose <i>Actions → Always allow this live album</i> in the library browser.</li>
   <li><b>Listening now</b> counts players actually receiving audio, and one player counts once even if it opens several connections. Paused or closed players drop off within about 20–30 seconds. Peak today is shown beside it.</li>
   <li><b>Undo a ban, or play a specific song next:</b> <b>Library &amp; boosts</b> tab. Search for it, browse to it, or click "Show banned". Every action also shows a message at the bottom of the page with an <b>Undo</b> button.</li>
   <li><b>Never play an album:</b> "Never play this album" is on the song on air, in Coming up, in search results and in the library browser. Banned albums are listed under the Boost list with an Unban button. Unlike excluding a folder, a banned album stays in your library (searchable, in Stats) and works however your folders are organized.</li>
@@ -1298,7 +1350,7 @@ If your music drive is an external USB drive, keep its drive letter the same (Wi
 <h3>Common adjustments</h3>
 <ul>
   <li><b>Too many/too few hits:</b> <i>Settings → Popularity → Share of popular tracks</i> (the line under the slider says what share are hits).</li>
-  <li><b>Stays in one style too long / jumps around too much:</b> <i>Settings → Flow → Max songs in a row from one genre</i> and <i>Genre-change push</i>. <b>Genre jump size</b> decides how far one step can go: the station knows which genre groups are neighbours (punk ↔ rock ↔ blues ↔ soul…) and, the higher this is, the more it moves to a neighbour so big changes happen over two or three songs. 0 = anything can follow anything; 1 = neighbours only whenever possible.</li>
+  <li><b>Stays in one style too long / jumps around too much:</b> <i>Settings → Flow → Max songs in a row from one genre</i> and <i>Genre-change push</i>. <b>Genre jump size</b> decides how far one step can go: the station knows which genre groups are neighbours (punk ↔ rock ↔ blues ↔ soul…) and, the higher this is, the more it moves to a neighbour so big changes happen over two or three songs. All the way left = anything can follow anything; all the way right = neighbours only whenever possible.</li>
   <li><b>Artist repeats too soon:</b> <i>Settings → Rotation → Artist cooldown</i>.</li>
   <li><b>Crossfades too long or short:</b> <i>Settings → Transitions</i>.</li>
   <li><b>Whole station too quiet/loud:</b> <i>Settings → Transitions → Target loudness</i> (e.g. -14 is louder, -18 quieter).</li>
@@ -1313,7 +1365,7 @@ If your music drive is an external USB drive, keep its drive letter the same (Wi
 <ul>
   <li><b>New releases</b> come up more often: this year's about 2×, last year's about 1.5×. The station uses the <i>original</i> release year when your tags have it, so remasters don't count as new. Set it in <i>Settings → New music &amp; favorites</i>.</li>
   <li><b>Boost list:</b> make an artist or album come up more often from the Status tab ("Boost this artist/album") or from search results on the <b>Library &amp; boosts</b> tab. ×2 = about twice as often. Remove boosts on the same tab.</li>
-  <li><b>Likes:</b> listeners can tap ♥ on the public page. Likes show on the Stats tab, and can give well-liked songs a small boost (<i>Boost from likes</i>; 0 = just count them).</li>
+  <li><b>Likes:</b> listeners can tap ♥ on the public page (once per song each; tap again to take it back). Likes show on the Status and Stats tabs, and can give well-liked songs a small boost (<i>Boost from likes</i>; slide to <i>No extra</i> to just count them). New likes count within a few minutes.</li>
   <li>Cooldowns and smooth segues always still apply. Boosts make songs more likely, never forced.</li>
 </ul>
 
@@ -1410,6 +1462,11 @@ setInterval(() => { if (!document.getElementById("tab-status").classList.contain
   <select id="gdSel" style="width:100%"></select>
   <div class="row" style="justify-content:flex-end;gap:8px;margin-top:14px">
     <button class="b" value="cancel">Cancel</button><button class="b primary" value="ok">Save</button></div>
+</form></dialog>
+<dialog id="whyDlg"><form method="dialog">
+  <h3 style="margin:0 0 4px" id="whyTitle">Why this song?</h3>
+  <div id="whyBody"></div>
+  <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="b">Close</button></div>
 </form></dialog>
 <dialog id="insDlg"><form method="dialog" onsubmit="return false">
   <h3 style="margin:0 0 10px" id="insTitle">Insert a song</h3>

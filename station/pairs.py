@@ -22,13 +22,13 @@ import time
 import numpy as np
 
 import db
+from textutil import album_is_live
 from config import ffmpeg_path
 
 log = logging.getLogger("pairs")
 
 SR = 22050
 CREATE_NO_WINDOW = 0x08000000 if __import__("os").name == "nt" else 0
-_LIVE = re.compile(r"\b(live|concert|unplugged|in concert|bootleg)\b", re.I)
 
 CANDIDATE_SQL = """
 SELECT a.id AS first_id, b.id AS second_id, a.path AS a_path, b.path AS b_path, a.album AS album,
@@ -130,7 +130,7 @@ def find_suggestions(state, stop_event=None, skip_live=True, limit_seconds=None)
     cands = conn.execute(CANDIDATE_SQL).fetchall()
     if skip_live:
         def is_live(r):     # by the album's name, or Plex's album type
-            return bool(_LIVE.search(r["album"] or "")) or "live" in (r["album_types"] or "").lower().split("; ")
+            return album_is_live(r["album"], r["album_types"])
         live = [r for r in cands if is_live(r)]
         cands = [r for r in cands if not is_live(r)]
         if live:

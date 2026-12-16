@@ -33,7 +33,7 @@ import db
 import netutil
 import mbimport
 import plexsonic
-from picker import LIVE_RX
+from textutil import album_is_live
 import pairs
 from config import BASE_DIR, DATA_DIR, SCHEMA
 from picker import DAY_NAMES, holiday_in_season
@@ -51,6 +51,22 @@ def _track_json(t):
     return {"id": t["id"], "artist": t["artist"], "title": t["title"], "album": t["album"], "year": t["year"],
             "duration": round(t.get("duration") or 0), "started": t.get("started"), "art": "/api/art/%d" % t["id"],
             "is_new": bool(t.get("is_new"))}
+
+
+_likes_timer = None
+_likes_lock = threading.Lock()
+
+
+def _likes_changed(app):
+    """New likes count towards the like boost within a few minutes (one quiet song-list refresh, however many likes)."""
+    global _likes_timer
+    if not (app.settings["likes_enabled"] and app.settings["like_boost"] > 0):
+        return
+    with _likes_lock:
+        if _likes_timer is None or not _likes_timer.is_alive():
+            _likes_timer = threading.Timer(300, app.picker.request_reload)
+            _likes_timer.daemon = True
+            _likes_timer.start()
 
 
 def app_settings_plex_info(app):
@@ -268,6 +284,7 @@ class PublicHandler(BaseHandler):
         conn.commit()
         n = conn.execute("SELECT COUNT(*) FROM likes WHERE track_id=?", (tid,)).fetchone()[0]
         self.send_json({"ok": True, "liked": liked, "likes": n})
+        _likes_changed(self.app)
 
     # ---- requests
     def request_search(self, q):
@@ -440,6 +457,7 @@ class AdminHandler(BaseHandler):
                                    "genres": FAMILY_NAMES, "days": DAY_NAMES,
                                    "active": self.app.picker.active_show()},
             "/api/stats": lambda: self.stats(int(q1("days", "7") or 7)),
+            "/api/why": lambda: self.why(int(q1("id", "0") or 0)),
             "/api/styles": lambda: {"styles": self.app.picker.styles()},
             "/api/shows/size": lambda: self.show_size(q1("kind"), q1("value")),
             "/api/backups": lambda: {"backups": self.app.backups.list(), "state": self.app.backups.state,
@@ -881,8 +899,7 @@ class AdminHandler(BaseHandler):
         use_plex = app_settings_plex_info(self.app)
         for r in rows:
             d = dict(r)
-            d["live"] = bool(LIVE_RX.search(r["album"] or "")) or (
-                use_plex and "live" in [x.strip() for x in (r["album_types"] or "").lower().split(";")])
+            d["live"] = album_is_live(r["album"], r["album_types"], use_plex)
             d.pop("album_types", None)
             if r["genre_set"]:
                 d["genre"], d["source"] = r["genre_set"], "set by you"
@@ -1104,6 +1121,18 @@ class AdminHandler(BaseHandler):
             conn.execute("INSERT INTO shows (name, days, start, end, kind, value, share, enabled) VALUES (?,?,?,?,?,?,?,?)", vals)
         conn.commit()
         self.send_json({"ok": True})
+
+    def why(self, tid):
+        d = self.app.mixer.why.get(tid)
+        conn = db.connect()
+        if not d:
+            return {"kind": "none"}
+        d = dict(d)
+        if d.get("runners"):
+            rows = {r["id"]: r for r in conn.execute("SELECT id, artist, title FROM tracks WHERE id IN (%s)"
+                                                     % ",".join("?" * len(d["runners"])), d["runners"])}
+            d["runners"] = [{"artist": rows[i]["artist"], "title": rows[i]["title"]} for i in d["runners"] if i in rows]
+        return d
 
     def stats(self, days):
         conn = db.connect()

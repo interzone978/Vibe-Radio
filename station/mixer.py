@@ -47,6 +47,16 @@ def plan_transition(a, b, s):
     b_start = (b or {}).get("start_type") or "unknown"
     fade_len = (a or {}).get("fade_len") or std
 
+    # Station IDs always play whole: never faded, never mixed under the next song.
+    if a and a.get("is_id"):
+        return dict(overlap=0, a_fade=0, b_delay=0, gap=0.0, b_fade=0.02 if b_start == "cold" else 1.0,
+                    kind="station ID played in full, then the song")
+    if b and b.get("is_id"):
+        if a_end == "fade":
+            ov = min(1.5, max(0.5, fade_len * 0.3))      # over the very end of the song's fade-out, like a DJ
+            return dict(overlap=ov, a_fade=ov, b_delay=0, b_fade=0, gap=0.0, kind="station ID over the end of the fade")
+        return dict(overlap=0, a_fade=0.03, b_delay=0, b_fade=0, gap=0.15, kind="song ends, then the station ID")
+
     # Energy at the junction, after leveling
     def lvl(row, which):
         if not row or row.get(which + "_db") is None or row.get("loudness") is None:
@@ -296,6 +306,7 @@ class StationIDs:
             self.cache[key] = info
         row = dict(info, id=None, is_id=True, path=path, artist=self.settings["station_name"], title="Station ID",
                    album=None, year=None, duration=None, pair_next=None)
+        row["cue_out"] = None          # play right to the end of the file (an ID's last note or echo is never trimmed)
         return row
 
 
@@ -318,6 +329,7 @@ class Mixer:
         self.lineup = []
         self.locked = None
         self.current_id = None
+        self.why = collections.OrderedDict()     # track id -> "Why this song?" details (line-up + last songs played)
         self.skip_on_start = set()
         self.gen = 0                        # bumped on every re-plan, so stale background picks are discarded
         self.plan_event = threading.Event()
@@ -442,6 +454,7 @@ class Mixer:
             if row and os.path.exists(row["path"]):
                 row.update(reason=reason, is_new=self.picker.is_new(tid), request_id=rid,
                            queued=(reason == "queued by admin"))
+                self._remember_why(tid, prev_id, row)
                 if self.on_pick:
                     try:
                         self.on_pick(row)
@@ -455,6 +468,21 @@ class Mixer:
                 self.picker.request_reload()
             allow_pair = False
         return None
+
+    def _remember_why(self, tid, prev_id, row):
+        try:
+            d = dict(self.picker.last_detail or {"kind": "unknown"})
+            prev = load_track(prev_id, False) if prev_id is not None else None
+            if prev:
+                d["join_kind"] = plan_transition(prev, row, self.settings).get("kind")
+                d["prev"] = {"artist": prev.get("artist"), "title": prev.get("title")}
+            d["reason"] = row.get("reason")
+            self.why[tid] = d
+            self.why.move_to_end(tid)
+            while len(self.why) > 40:
+                self.why.popitem(last=False)
+        except Exception:
+            log.exception("Couldn't keep the details for 'Why this song?'")
 
     # The line-up is planned by a background thread, so slow picks or song-list reloads never
     # touch the audio. The audio engine only ever takes the next song off the ready list.

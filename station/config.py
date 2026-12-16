@@ -84,7 +84,7 @@ SCHEMA = [
          help="How much Plex's sound fingerprints count: the next song should sound like a natural follow-on overall (instruments, distortion, vocals). Needs Plex's sonic analysis (Settings → Plex)."),
     dict(key="live_share", group="Flow", label="Live albums", type="float", default=0.3, min=0, max=1, step=0.05,
          help="How often songs from live albums play compared with studio songs. An album counts as live if Plex says so or its "
-              "name says live, concert or unplugged. Live albums you like can be set to 'Always allow' in the library browser."),
+              "name clearly says so (Live at…, (Live), Unplugged, in Concert). Live albums you like, or albums marked live by mistake, can be set to 'Always allow' in the library browser."),
     dict(key="genre_jump", group="Flow", label="Genre jump size (0-1)", type="float", default=0.6, min=0, max=1, step=0.05,
          help="Whether the station moves to a neighbouring genre (punk → rock → blues) so big changes happen over a few songs, or can jump anywhere."),
     dict(key="era_drift_strength", group="Flow", label="Era-change push (0-1)", type="float", default=0.3, min=0, max=1, step=0.05),

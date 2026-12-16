@@ -154,6 +154,23 @@ UMBRELLA_GENRES = {"pop/rock", "rap", "r&b", "electronic", "jazz", "blues", "cou
                    "reggae", "international", "vocal", "easy listening", "new age", "avant-garde", "stage & screen",
                    "religious", "comedy/spoken", "holiday", "children's", "rock", "pop", "soundtrack", "world"}
 
+# Live albums: Plex's "Live" label, or album names that clearly say so. A plain "live" anywhere isn't enough:
+# "Live Through This", "Long Live Rock 'n' Roll" and "Live Forever" are studio albums.
+_LIVE_NAME = re.compile(
+    r"[(\[\-–—:/,]\s*live\b"                       # "(Live)", "- Live at…", "[Live]"
+    r"|\blive\s+(at|in|from|on|@|and\s+in\s+concert)\b"  # "Live at the Roxy", "Live in Tokyo"
+    r"|\blive\s*!|^live$|^live\b\W*\d"                # "Live!", "Live", "Live 1975-85"
+    r"|(?<!long )(?<!god save the )\blive\s*,?\s*(\d{2,4}([-–/]\d{2,4})?)?\s*$"   # "Big Time Live, 1979", "Seconds Out Live"
+    r"|\blive\s+(recordings?|sessions?|album|tracks?|set|broadcast|performances?)\b"
+    r"|\bin\s+concert\b|\bconcert\b|\bunplugged\b|\bbootleg\b", re.I)
+
+
+def album_is_live(name, types="", use_plex=True):
+    if use_plex and "live" in [x.strip() for x in (types or "").lower().split(";")]:
+        return True
+    return bool(_LIVE_NAME.search((name or "").strip()))
+
+
 _TAG_JUNK = {"seen live", "favorites", "favourite", "albums i own", "under 2000 listeners", "spotify", "usa", "uk", "american",
              "british", "male vocalists", "female vocalists", "other", "unknown", "misc", "genre", "music"}
 

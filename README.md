@@ -115,7 +115,7 @@ If your music is on an external USB drive, keep its drive letter the same. When 
 
 ## Changing the port
 
-Go to **Settings → Stream** and change **Public port** and/or **Admin port**, click **Save settings**, then **Restart station**. The Windows Firewall is updated automatically on every start; the Status tab shows the result.
+Go to **Settings → Stream** and change **Public port** and/or **Admin port**, click **Save settings**, then **Restart** (top of the Status tab, or the yellow banner). The Windows Firewall is updated automatically on every start; the Status tab shows the result.
 If you changed the public port, update the port forward on your router to match. If you changed the admin port, the admin page moves there; you're redirected automatically.
 
 ## Settings
@@ -140,9 +140,11 @@ These are the main ones:
 | Randomness | a little variety | Slide right for less predictable choices |
 | Crossfade lengths, gap, target loudness | – | Fine-tuning for how transitions sound |
 
-**Live albums:** an album counts as live when Plex marks it *Live* or its name says live, concert, unplugged or bootleg. For a live album you like, open it in the library browser and choose **Actions → Always allow this live album**: it then plays like a studio album (undo with *Treat as a live album again*).
+**Live albums:** an album counts as live when Plex marks it *Live* or its name clearly says so ("Live at…", "Live in…", "(Live)", "Live!", "in Concert", "Unplugged", "Bootleg"). A name that merely contains the word, like *Live Through This* or *Long Live Rock 'n' Roll*, doesn't count. If an album is marked live by mistake, or is a live album you like, open it in the library browser and choose **Actions → Always allow this live album**: it then plays like a studio album (undo with *Treat as a live album again*).
 
 The Status tab shows **Listening now** (players actually receiving audio) with today's peak, and **Coming up**: the next 5 songs, each with Skip, Never play this song/artist and Boost. Skipping a planned song re-chooses the ones after it so the segues still fit.
+
+**Why this song?** Click the *why:* tag on the song playing now or on any upcoming song. A panel shows a one-line summary, then each thing that counted (the join with the previous song, genre step, shared styles, sound match, popularity, keeping genres and decades moving, chance) with a bar showing whether it helped or held the song back compared with the other songs it was chosen from. It also lists boosts, live-album and show effects, how many songs it was chosen from, and the runners-up. Details are kept for the line-up and the last songs played, not across a restart.
 
 **Restart** and **Stop** are at the top right of the *On air* box. Restart drops the stream for a few seconds. Stop turns the station off completely (music, stream and the admin page) until you choose **Start menu → Vibe Radio → Start station** on the station PC, or the PC restarts; it asks first.
 
@@ -158,7 +160,7 @@ The admin page also lets you **skip** the current song, **ban** a song or an art
 
 ## Feature notes
 
-- **Station IDs:** put short clips (MP3/WAV) in the `station_ids` folder.
+- **Station IDs:** put short clips (MP3/WAV) in the `station_ids` folder. Each clip always plays in full: never faded or mixed under the next song. It may start over the very end of a song that fades out, like a DJ talking over an outro.
 - **Backups:** saved nightly to the `backups` folder (14 kept). To restore: Stop station, copy `station.db` and `settings.json` from a backup zip into `data`, delete `station.db-wal`/`station.db-shm` if present, then Start station. Steps are also inside each zip.
 - **Admin page away from home:** use Tailscale (free). See the Help tab. Never forward the admin port.
 - **Connected tracks** rely on correct track numbers in your tags.

@@ -1,6 +1,6 @@
 ; Vibe Radio installer (Inno Setup). Built by Build-Setup.bat - you don't need to open this file.
 #define AppName "Vibe Radio"
-#define AppVersion "1.0.16"
+#define AppVersion "1.0.19"
 ; Absolute path to PowerShell (safer than relying on PATH)
 #define PS "{sys}\WindowsPowerShell\v1.0\powershell.exe"
 #ifndef StageDir

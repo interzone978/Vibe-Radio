@@ -26,7 +26,15 @@
     setPlaying(false);
   }
   $("play").addEventListener("click", () => (playing ? stop() : start()));
-  $("volume").addEventListener("input", (e) => { audio.volume = parseFloat(e.target.value); });
+  // Volume: iPhones and iPads ignore a web page's volume (only the phone's buttons work), so the slider is hidden there.
+  // Elsewhere it remembers the listener's level.
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  if (isIOS) $("volume").hidden = true;
+  try { const v = localStorage.getItem("vr-volume"); if (v !== null && !isNaN(parseFloat(v))) $("volume").value = v; } catch (e) {}
+  $("volume").addEventListener("input", (e) => {
+    audio.volume = parseFloat(e.target.value);
+    try { localStorage.setItem("vr-volume", e.target.value); } catch (err) {}
+  });
   audio.addEventListener("error", () => { if (playing) setPlaying(false); });
 
   // Lock-screen / car display controls
