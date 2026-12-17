@@ -304,27 +304,6 @@ On a new install, the welcome screen shows **Use Plex's information** (ticked) w
 
 ---
 
-## Updating
-
-Most updates come as a small **patch zip**, named like `VibeRadio-Patch-1.0.1-to-1.0.2.zip`:
-
-1. Unzip it.
-2. Right-click **Apply-Patch.bat** → **Run as administrator**.
-
-It stops the station, checks the installed version (the `VERSION` file in the Vibe Radio folder), backs up the files it replaces into the `patch-backup` folder, copies the new ones in and starts the station again. Apply patches in order: a patch only applies to the version it was made for.
-
-**Full update:** build a newer `VibeRadio-Setup.exe` from the source (Build-Setup.bat) and run it. Your settings, library analysis and history are kept.
-
-If you've redesigned the public page, keep your copy in its own folder (see below), because updates replace `web\public`.
-
-## Redesigning the public page
-
-The public page is just `web\public\index.html`, `style.css` and `app.js`. Edit them freely; changes show up on the next refresh.
-`web\public\THEMING.md` describes the data the page can use (`/api/nowplaying`, `/stream`, `/api/art/<id>`).
-To keep the original, copy the folder (for example to `web\mytheme`), edit the copy, and set **Settings → Stream → Public page folder** to `web/mytheme`.
-
----
-
 ## How it picks songs
 
 1. **Hard rules first:** anything that breaks the artist, song or album cooldowns is filtered out, along with banned songs, artists and albums, and very short or very long tracks. Songs on live albums get fewer chances (**Live albums** slider).
