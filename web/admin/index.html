@@ -85,6 +85,10 @@
   .agrid button.is-banned { opacity:.5; text-decoration:line-through; }
   .tag.genre { background:#e0f2fe; color:#075985; cursor:help; }
   .ban-h td { font-weight:600; padding-top:14px; }
+  .aprog { max-width:420px; margin-top:8px; }
+  .aprog-bar { height:4px; border-radius:2px; background:#e6e6e6; overflow:hidden; }
+  .aprog-fill { height:100%; width:0; background:var(--accent, #c4501a); transition: width 1s linear; }
+  .aprog-t { display:flex; justify-content:space-between; font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums; margin-top:3px; }
   .whytag { text-decoration:none; cursor:pointer; } .whytag:hover { text-decoration:underline; }
   dialog#whyDlg { border:1px solid var(--line); border-radius:12px; padding:18px; max-width:560px; width:94vw; }
   dialog#whyDlg::backdrop { background:rgba(0,0,0,.25); }
@@ -257,6 +261,19 @@
       Cooldowns still apply, so a narrow show (one artist) will mix in other music once that artist's songs need a break.</p>
       <table><thead><tr><th>Name</th><th>When</th><th>Plays</th><th>Share</th><th></th></tr></thead><tbody id="showList"></tbody></table>
     </div>
+    <div class="card"><h2>Station hours</h2>
+      <p class="muted" style="font-size:13px">Times the station goes off the air by itself. The last songs are fitted to end on the off time, then the sign-off clip plays and the stream stops (listeners see "Off the air · back at …").
+        At the on time the sign-on clip plays and the music starts again. The admin page and background jobs keep running. Turn this on in <i>Settings → Shows → Station hours</i>.</p>
+      <div id="hrsState" class="muted" style="font-size:13px;margin-bottom:8px"></div>
+      <table><thead><tr><th>Days</th><th>Off at</th><th>Back on at</th><th></th></tr></thead><tbody id="hrsList"></tbody></table>
+      <button class="b small" onclick="hrsAdd()" style="margin-top:6px">+ Add off time</button>
+      <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr));margin-top:10px">
+        <label>Sign-off clip<select id="hrs-off"></select></label>
+        <label>Sign-on clip<select id="hrs-on"></select></label>
+      </div>
+      <p class="muted" style="font-size:12px;margin:4px 0 8px">Clips come from the <code>show_clips</code> folder (or upload one in the show editor below).</p>
+      <button class="b primary" onclick="hrsSave()">Save station hours</button> <span id="hrsMsg" class="muted"></span>
+    </div>
     <div class="card"><h2 id="showFormTitle">Add a show</h2>
       <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">
         <label>Name<input id="sh-name" type="text" placeholder="Blues Hour"></label>
@@ -266,7 +283,12 @@
         <label id="sh-value-wrap">Which<input id="sh-value" type="text"></label>
         <label>Share of songs<input id="sh-share" type="range" min="0.1" max="1" step="0.05" value="0.8" oninput="shareMoved()">
           <span id="sh-share-desc" class="muted" style="font-size:12px">80% of songs fit the show</span></label>
+        <label>Opening clip<select id="sh-open"></select></label>
+        <label>Closing clip<select id="sh-close"></select></label>
       </div>
+      <div class="muted" style="font-size:13px;margin-top:6px">Clips play in full as the show begins and ends (like station IDs). Add one:
+        <input id="sh-clipfile" type="file" accept="audio/*,.mp3,.wav,.m4a,.flac,.ogg" style="display:inline;width:auto" onchange="uploadClip(this)">
+        <span id="sh-clipmsg"></span> <span>Or copy files into the <code>show_clips</code> folder on the station PC.</span></div>
       <div id="sh-size" class="muted" style="font-size:13px;margin-top:6px"></div>
       <datalist id="styleList"></datalist>
       <div class="row" id="sh-days" style="margin:12px 0"></div>
@@ -387,6 +409,8 @@ async function load() {
     const pop = s.now.popularity == null ? "unknown" : Math.round(s.now.popularity * 100) + "/100";
     now.innerHTML = `<div class="now-t">${esc(s.now.title)}</div><div class="now-a">${esc(s.now.artist)}</div>
       <div class="muted">${esc([s.now.album, s.now.year].filter(Boolean).join(" · "))}</div>
+      <div class="aprog"><div class="aprog-bar"><div id="aprogFill" class="aprog-fill"></div></div>
+        <div class="aprog-t"><span id="aprogEl"></span><span id="aprogLeft"></span></div></div>
       <div style="margin-top:6px"><span class="tag">${esc(s.now.genre_family || s.now.afam || "genre unknown")}</span>
       <span class="tag">popularity ${pop}</span><span class="tag">starts: ${esc(s.now.start_type || "?")}</span>
       <span class="tag">ends: ${esc(s.now.end_type || "?")}</span>
@@ -395,6 +419,9 @@ async function load() {
       ${s.now.artist_boost != 1 ? `<span class="tag">artist boost ×${s.now.artist_boost}</span>` : ""}
       ${s.now.album_boost != 1 ? `<span class="tag">album boost ×${s.now.album_boost}</span>` : ""}
       ${s.now.reason ? `<a href="#" class="tag whytag" title="Why this song?" onclick="showWhy(${s.now.id});return false">why: ${esc(s.now.reason)}</a>` : ""}</div>`;
+    if (s.server_time) AOFF = s.server_time - Date.now() / 1000;
+    APROG = s.clip ? null : { started: s.now.started, length: s.now.length || s.now.duration };
+    tickAProg();
   } else if (!s.on_air) {
     now.className = "muted";
     const SL = s.songlist || {};
@@ -407,6 +434,10 @@ async function load() {
   renderLineup(s.lineup || []);
   const ex = [];
   if (s.show) ex.push(`<b>Show on now:</b> ${esc(s.show)}`);
+  if (s.clip) ex.push(`<b>Playing a show clip:</b> ${esc(s.clip)}`);
+  const hhmm = (t) => new Date(t * 1000).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
+  if (s.off_air) ex.push(`<b>Off the air</b>${s.hours && s.hours.back_on ? " until " + hhmm(s.hours.back_on) : ""} <button class="b small" onclick="onAir(true)">Go on air now</button>`);
+  else if (s.hours && (s.hours.enabled || s.hours.override)) ex.push(`<b>Station hours:</b> ${s.hours.next_change ? (s.hours.off ? "going off air after this song" : "off the air at " + hhmm(s.hours.next_change)) : "no off time coming up"} <button class="b small" onclick="onAir(false)">Go off air now</button>`);
   if (s.mood) ex.push(`<b>Mood:</b> ${esc(s.mood)} hours`);
   if (s.holiday_season) ex.push("<b>Holiday season:</b> holiday music is in the mix");
   if (s.private_link) ex.push(`<b>Private link:</b> <code>${esc(s.private_link)}</code> (replace YOUR-ADDRESS with your public IP or DDNS name)`);
@@ -549,8 +580,7 @@ async function loadLetters() {
   const G = document.getElementById("bgenre");
   if (G.options.length <= 1) {
     BROWSE.genres = d.genres;
-    G.innerHTML = `<option value="">All genres</option>` + d.genres.map((g) => `<option value="${esc(g)}">${esc(g)}</option>`).join("") +
-      `<option value="none">No genre yet</option>`;
+    G.innerHTML = `<option value="">All genres</option>` + genreOptions(d.genres, "", "filter") + `<option value="none">No genre yet</option>`;
   }
   document.getElementById("letters").innerHTML = [..."abcdefghijklmnopqrstuvwxyz", "#"].map((c) => {
     const k = d.letters[c] || 0;
@@ -639,13 +669,25 @@ async function openAlbum(row) {
   const d = await api("/api/browse/tracks?" + new URLSearchParams({ artist_key: ak, album_key: lk }));
   kids.innerHTML = `<table><tbody>${d.tracks.map((t) => trackRow(t, false)).join("")}</tbody></table>`;
 }
+/* Genres come as families with sub-genres: [{family:"punk", genres:["punk","hardcore",…]}].
+   mode "filter" (shows, library filter): the family name means the whole family.
+   mode "set" (genre editor): the family name means its general genre ("punk, general"). */
+function genreOptions(tree, current, mode) {
+  return (tree || []).map((f) => {
+    const subs = f.genres.filter((g) => g !== f.family);
+    const head = mode === "filter" ? `all ${f.family}` : (subs.length ? `${f.family} (general)` : f.family);
+    const opt = (g, label) => `<option value="${esc(g)}" ${g === current ? "selected" : ""}>${esc(label)}</option>`;
+    return subs.length ? `<optgroup label="${esc(f.family)}">${opt(f.family, head)}${subs.map((g) => opt(g, g)).join("")}</optgroup>`
+                       : opt(f.family, f.family);
+  }).join("");
+}
+
 function pickGenre(title, info, current) {
   return new Promise((resolve) => {
     const D = document.getElementById("genreDlg"), S = document.getElementById("gdSel");
     document.getElementById("gdTitle").textContent = title;
     document.getElementById("gdInfo").textContent = info;
-    S.innerHTML = `<option value="">Use automatic (file tags / MusicBrainz)</option>` +
-      BROWSE.genres.map((g) => `<option value="${esc(g)}" ${g === current ? "selected" : ""}>${esc(g)}</option>`).join("");
+    S.innerHTML = `<option value="">Use automatic (file tags / Plex / MusicBrainz)</option>` + genreOptions(BROWSE.genres, current, "set");
     D.onclose = () => resolve(D.returnValue === "ok" ? S.value : null);
     D.returnValue = ""; D.showModal();
   });
@@ -917,7 +959,8 @@ function renderLineup(items) {
   const ins = (pos) => `<tr class="ins-row"><td colspan="3"><button class="ins-btn" onclick="insertDialog({position:${pos}})">+ Insert here</button></td></tr>`;
   tb.innerHTML = items.map((t, i) => (i >= first ? ins(i) : "") + `<tr>
     <td class="muted" style="width:28px">${i + 1}</td>
-    <td><b>${esc(t.title)}</b> <span class="muted">·</span> ${esc(t.artist)}
+    <td>${(t.clips || []).map((c) => `<div class="muted" style="font-size:12px">▶ first: ${esc(c)}</div>`).join("")}
+      ${t.eta ? `<span class="muted" style="font-size:12px">~${new Date(t.eta * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span> ` : ""}<b>${esc(t.title)}</b> <span class="muted">·</span> ${esc(t.artist)}
       <div class="muted" style="font-size:13px">${esc([t.album, t.year].filter(Boolean).join(" · "))}</div>
       <div style="margin-top:4px">${t.locked ? `<span class="tag new">${t.skip_pending ? "will be skipped as it starts" : "starting soon"}</span>` : ""}
         ${t.reason ? `<a href="#" class="tag whytag" title="Why this song?" onclick="showWhy(${t.id});return false">why: ${esc(t.reason)}</a>` : ""}${t.is_new ? '<span class="tag new">new release</span>' : ""}
@@ -938,6 +981,19 @@ function shareMoved() {
   const v = parseFloat(document.getElementById("sh-share").value || "0.8");
   document.getElementById("sh-share-desc").textContent = Math.round(v * 100) + "% of songs fit the show" + (v >= 1 ? " (all of them)" : "");
 }
+
+/* progress of the song on air (station time: what the stream is sending now) */
+let APROG = null, AOFF = 0;
+const mmss = (s) => { s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
+function tickAProg() {
+  const f = document.getElementById("aprogFill");
+  if (!f || !APROG || !APROG.length) { const w = document.querySelector(".aprog"); if (w) w.style.display = APROG ? "" : "none"; return; }
+  const el = Math.min(APROG.length, Math.max(0, Date.now() / 1000 + AOFF - APROG.started));
+  f.style.width = (el / APROG.length) * 100 + "%";
+  document.getElementById("aprogEl").textContent = mmss(el);
+  document.getElementById("aprogLeft").textContent = "-" + mmss(APROG.length - el);
+}
+setInterval(tickAProg, 1000);
 
 /* "Why this song?": what got a song picked, compared with the other songs it was chosen from */
 async function showWhy(id) {
@@ -1176,13 +1232,55 @@ async function rescan(folder, reread) {
 
 /* ---------------- Shows ---------------- */
 let SHOWMETA = null, EDIT_SHOW = null;
+/* Station hours: off-the-air times */
+let HRS = null;
+async function onAir(on) {
+  if (!on && !confirm("Go off the air when the current song ends? Listeners are disconnected; it comes back on at the next scheduled on time, or when you press Go on air now.")) return;
+  await act(post("/api/onair", { on }));
+  setTimeout(load, 1500);
+}
+async function loadHours() {
+  try { HRS = await api("/api/station_hours"); } catch (e) { return; }
+  const opts = (cur) => `<option value="">None</option>` + HRS.clips.map((c) => `<option ${c === cur ? "selected" : ""}>${esc(c)}</option>`).join("");
+  document.getElementById("hrs-off").innerHTML = opts(HRS.signoff_clip);
+  document.getElementById("hrs-on").innerHTML = opts(HRS.signon_clip);
+  const st = HRS.status, t = st.next_change ? new Date(st.next_change * 1000).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }) : null;
+  document.getElementById("hrsState").innerHTML = !st.enabled && !st.override ? "Station hours are turned off in Settings."
+    : HRS.off_air ? `Off the air now${st.back_on ? " until " + new Date(st.back_on * 1000).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }) : ""}.` : (t ? `On the air. Next off: ${t}.` : "On the air.");
+  hrsRender(HRS.windows.map((w) => ({ days: (w.days || "").split(",").filter(Boolean).map(Number), start: w.start, end: w.end })));
+}
+function hrsRows() {
+  return [...document.querySelectorAll("#hrsList tr[data-w]")].map((tr) => ({
+    days: [...tr.querySelectorAll("input[type=checkbox]:checked")].map((c) => +c.value),
+    start: tr.querySelector(".h-start").value, end: tr.querySelector(".h-end").value }));
+}
+function hrsRender(ws) {
+  const days = (HRS && HRS.days) || ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  document.getElementById("hrsList").innerHTML = ws.length ? ws.map((w, i) => `<tr data-w="${i}">
+    <td>${days.map((n, d) => `<label style="display:inline-flex;gap:3px;align-items:center;margin-right:8px"><input type="checkbox" value="${d}" ${w.days.includes(d) ? "checked" : ""} style="width:auto;display:inline;margin:0">${n}</label>`).join("")}</td>
+    <td><input class="h-start" type="time" value="${esc(w.start || "01:00")}"></td>
+    <td><input class="h-end" type="time" value="${esc(w.end || "07:00")}"></td>
+    <td><button class="b small" onclick="hrsRemove(${i})">Remove</button></td></tr>`).join("")
+    : `<tr><td colspan="4" class="muted">No off times yet.</td></tr>`;
+}
+function hrsAdd() { hrsRender([...hrsRows(), { days: [0, 1, 2, 3, 4, 5, 6], start: "01:00", end: "07:00" }]); }
+function hrsRemove(i) { const r = hrsRows(); r.splice(i, 1); hrsRender(r); }
+async function hrsSave() {
+  const windows = hrsRows();
+  if (windows.some((w) => !w.days.length || w.start === w.end)) { document.getElementById("hrsMsg").textContent = "Each off time needs at least one day and different off and on times."; return; }
+  const r = await post("/api/station_hours", { windows, signoff_clip: document.getElementById("hrs-off").value, signon_clip: document.getElementById("hrs-on").value });
+  document.getElementById("hrsMsg").textContent = r.message || "Saved.";
+  loadHours();
+}
+
 async function loadShows() {
+  loadHours();
   const d = await api("/api/shows");
   SHOWMETA = d;
   const days = (str) => (str || "").split(",").filter(Boolean).map((i) => d.days[+i]).join(", ") || "no days";
   document.getElementById("showList").innerHTML = d.shows.length ? d.shows.map((sh) => `<tr>
     <td><b>${esc(sh.name)}</b>${d.active && d.active.id === sh.id ? ' <span class="tag new">on now</span>' : ""}${sh.enabled ? "" : ' <span class="tag">off</span>'}</td>
-    <td>${esc(days(sh.days))}, ${esc(sh.start)}–${esc(sh.end)}</td><td>${esc(sh.kind)}: ${esc(sh.value)}</td><td>${Math.round(sh.share * 100)}%</td>
+    <td>${esc(days(sh.days))}, ${esc(sh.start)}–${esc(sh.end)}</td><td>${esc(sh.kind)}: ${esc(sh.value)}</td><td>${Math.round(sh.share * 100)}%${sh.open_clip || sh.close_clip ? `<div class="muted" style="font-size:12px">clips: ${esc([sh.open_clip && "opening", sh.close_clip && "closing"].filter(Boolean).join(" + "))}</div>` : ""}</td>
     <td style="white-space:nowrap"><button class="b small" onclick='editShow(${JSON.stringify(sh.id)})'>Edit</button>
       <button class="b small" onclick='toggleShow(${JSON.stringify(sh.id)})'>${sh.enabled ? "Turn off" : "Turn on"}</button>
       <button class="b small" onclick="if(confirm('Delete this show?'))post('/api/shows/delete',{id:${sh.id}}).then(loadShows)">Delete</button></td></tr>`).join("")
@@ -1190,6 +1288,7 @@ async function loadShows() {
   if (!document.getElementById("sh-days").children.length) {
     document.getElementById("sh-days").innerHTML = d.days.map((n, i) => `<label style="display:inline-flex;gap:4px;align-items:center;margin-right:10px;color:var(--text)"><input type="checkbox" value="${i}" style="width:auto;display:inline;margin:0">${n}</label>`).join("");
     showKindChanged();
+    loadClips();
   }
 }
 let STYLES = null;
@@ -1215,7 +1314,7 @@ function showKindChanged(value) {
   const kind = document.getElementById("sh-kind").value;
   const wrap = document.getElementById("sh-value-wrap");
   const v = value ?? "";
-  if (kind === "genre") wrap.innerHTML = `Which genre<select id="sh-value">${SHOWMETA.genres.map((g) => `<option ${g === v ? "selected" : ""}>${esc(g)}</option>`).join("")}</select>`;
+  if (kind === "genre") wrap.innerHTML = `Which genre<select id="sh-value">${genreOptions(SHOWMETA.genres, v, "filter")}</select>`;
   else if (kind === "style") {
     wrap.innerHTML = `Which styles (comma-separated)<input id="sh-value" type="text" list="styleList" placeholder="post-punk, goth rock" value="${esc(v)}">`;
     loadStyles();
@@ -1225,6 +1324,28 @@ function showKindChanged(value) {
   else if (kind === "artist") wrap.innerHTML = `Which artist<input id="sh-value" type="text" placeholder="Muddy Waters" value="${esc(v)}">`;
   else wrap.innerHTML = `Which folder (full path)<input id="sh-value" type="text" placeholder="D:\\Music\\Blues" value="${esc(v)}">`;
 }
+let CLIPS = [];
+async function loadClips(keep) {
+  try { CLIPS = (await api("/api/show_clips")).clips; } catch (e) { CLIPS = []; }
+  for (const id of ["sh-open", "sh-close"]) {
+    const el = document.getElementById(id), cur = keep && keep[id] !== undefined ? keep[id] : el.value;
+    el.innerHTML = `<option value="">None</option>` + CLIPS.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("");
+    el.value = CLIPS.includes(cur) ? cur : "";
+  }
+}
+async function uploadClip(input) {
+  const f = input.files[0], m = document.getElementById("sh-clipmsg");
+  if (!f) return;
+  m.textContent = "Uploading " + f.name + "…";
+  try {
+    const r = await fetch("/api/show_clips/upload?name=" + encodeURIComponent(f.name), { method: "POST", body: f });
+    const d = await r.json();
+    m.textContent = d.message || (d.ok ? "Uploaded." : "Upload failed.");
+    if (d.ok) await loadClips({ "sh-open": document.getElementById("sh-open").value || d.name, "sh-close": document.getElementById("sh-close").value });
+  } catch (e) { m.textContent = "Upload failed."; }
+  input.value = "";
+}
+
 function editShow(id) {
   const sh = SHOWMETA.shows.find((x) => x.id === id);
   EDIT_SHOW = id;
@@ -1235,6 +1356,7 @@ function editShow(id) {
   document.getElementById("sh-kind").value = sh.kind;
   document.getElementById("sh-share").value = sh.share;
   shareMoved();
+  loadClips({ "sh-open": sh.open_clip || "", "sh-close": sh.close_clip || "" });
   showKindChanged(sh.value);
   const days = (sh.days || "").split(",");
   document.querySelectorAll("#sh-days input").forEach((c) => (c.checked = days.includes(c.value)));
@@ -1244,6 +1366,7 @@ function resetShowForm() {
   document.getElementById("showFormTitle").textContent = "Add a show";
   document.getElementById("sh-name").value = "";
   document.querySelectorAll("#sh-days input").forEach((c) => (c.checked = false));
+  loadClips({ "sh-open": "", "sh-close": "" });
   showKindChanged();
 }
 async function saveShow() {
@@ -1254,7 +1377,8 @@ async function saveShow() {
   await post("/api/shows/save", { id: EDIT_SHOW, name: document.getElementById("sh-name").value || "Show", days,
     start: document.getElementById("sh-start").value, end: document.getElementById("sh-end").value,
     kind: document.getElementById("sh-kind").value, value: document.getElementById("sh-value").value,
-    share: parseFloat(document.getElementById("sh-share").value) || 0.8, enabled: sh.enabled ?? 1 });
+    share: parseFloat(document.getElementById("sh-share").value) || 0.8, enabled: sh.enabled ?? 1,
+    open_clip: document.getElementById("sh-open").value, close_clip: document.getElementById("sh-close").value });
   m.textContent = "Saved."; setTimeout(() => (m.textContent = ""), 4000);
   resetShowForm(); loadShows();
 }
@@ -1280,7 +1404,8 @@ async function loadStats() {
     ${stat("songs played", n(d.plays))}${stat("hits", pct(m.hits))}${stat("deeper cuts", pct(m.deep))}
     ${stat("popularity unknown", pct(m.unknown))}${stat("new releases", pct(m.new_releases))}${stat("peak listeners", n(d.peak_listeners))}</div></div>
   <div class="card"><h2>Most played artists</h2>${bars(d.top_artists, (r) => r.artist, (r) => r.n)}</div>
-  <div class="card"><h2>Genre mix</h2>${bars(d.genres, (r) => r.fam, (r) => r.n)}</div>
+  <div class="card"><h2>Genre mix</h2>${bars(d.genres, (r) => r.fam, (r) => r.n)}
+    ${d.families && d.families.length ? `<h3 style="margin-top:14px">By family</h3>${bars(d.families, (r) => r.fam, (r) => r.n)}` : ""}</div>
   <div class="card"><h2>Decades</h2>${bars(d.decades, (r) => r.decade + "s", (r) => r.n)}</div>
   <div class="card"><h2>Average listeners by hour of day</h2>${bars(hours, (r) => String(r.hour).padStart(2, "0") + ":00", (r) => r.avg)}</div>
   <div class="card"><h2>Most liked songs</h2>${bars(d.liked, (r) => r.artist + " – " + r.title, (r) => r.n)}</div>
@@ -1342,7 +1467,8 @@ If your music drive is an external USB drive, keep its drive letter the same (Wi
   <li><b>Never play an album:</b> "Never play this album" is on the song on air, in Coming up, in search results and in the library browser. Banned albums are listed under the Boost list with an Unban button. Unlike excluding a folder, a banned album stays in your library (searchable, in Stats) and works however your folders are organized.</li>
   <li><b>Browse your library:</b> Library &amp; boosts → Browse your library. Pick a letter (each shows how many artists it has; click it again to close), type part of a name, or choose a genre. Artists appear in a compact grid; click one to see their albums, and open an album to see its tracks. Each level has its own Actions menu (ban, boost, set genre, play an album next). A leading "The" is ignored, so The Cramps are under C.</li>
   <li><b>Banned list:</b> "Show banned" lists banned artists and banned albums one line each (with how many songs that covers), then songs you banned one at a time. Each has its own Unban.</li>
-  <li><b>Genres:</b> each artist shows its genre group in the browser; hover it to see where it came from (file tags, MusicBrainz, or set by you) and the tags behind it. "Set genre…" in an artist's or album's Actions menu picks a group yourself; an album setting beats the artist's, and yours beats file tags and lookups (rescans and lookups won't change it). "Use automatic" goes back. Choose "No genre yet" in the genre filter to find artists with no genre at all.</li>
+  <li><b>Sub-genres:</b> genres come in families: punk (hardcore, post-punk/goth, pop-punk/emo, anarcho/crust, oi/street punk, garage punk, ska-punk, post-hardcore), rock (new wave/power pop, indie/alternative, garage/psych, glam/proto-punk, hard rock…), noise/industrial (noise rock, no wave, darkwave/coldwave…), metal, electronic, soul/funk, country/folk, reggae/ska (2 tone, ska/rocksteady, dub) and more. A vague tag like "Punk" is made specific from the artist's Plex styles or MusicBrainz tags when they say more. The genre rules work on sub-genres; steps within a family count as small. Shows and the genre filter can use a whole family ("all punk") or one sub-genre.</li>
+  <li><b>Genres:</b> each artist shows its genre in the browser; hover it to see where it came from (file tags, MusicBrainz, or set by you) and the tags behind it. "Set genre…" in an artist's or album's Actions menu picks a group yourself; an album setting beats the artist's, and yours beats file tags and lookups (rescans and lookups won't change it). "Use automatic" goes back. Choose "No genre yet" in the genre filter to find artists with no genre at all.</li>
   <li><b>Fine-tuning:</b> <b>Settings</b> tab. Every setting has a short explanation, and most take effect immediately.</li>
   <li><b>Start menu → Vibe Radio</b> has: <i>Vibe Radio</i> (this page), <i>Listen to Vibe Radio</i>, <i>Start station</i>, <i>Stop station</i>, <i>Troubleshoot (run in a window)</i> (shows the live log), and <i>Uninstall</i>.</li>
 </ul>
@@ -1392,6 +1518,10 @@ Tracks titled "Intro", "Skit", "Interview" and so on are skipped. Edit the word 
 <h3>Scheduled shows</h3>
 <p>On the <b>Shows</b> tab, add recurring blocks like "Blues Hour, Sundays 20:00–21:00". During a show, most songs (the share you choose, e.g. 80%) come from the chosen genre, style, decade, year (one year like 1979, or a range like 1977-1982, using the original release year in your tags), artist or folder, and the show's name appears on the public page. Shows can cross midnight (e.g. 23:00–01:00). The genre push is paused during genre, style and artist shows.</p>
 <p><b>Style shows</b> use detailed genre tags instead of the 15 broad groups: choose "a style" and type one or more tags separated by commas (e.g. <i>post-punk, goth rock, deathrock</i>). The suggestion list shows the tags found in your library with how many artists have each. A song qualifies if its artist has any of the tags. Below the form, the page says how many artists and songs the show can draw on: the 3-hour artist break still applies, so an hour (about 15 songs) needs at least 15 different artists, or the show mixes in other music. Tags come from ListenBrainz/MusicBrainz and your files' genre tags, so the list grows as lookups finish.</p>
+
+<p><b>Shows start and end on time.</b> The line-up is planned by when each song will actually play (the <i>~3:01 PM</i> times on the Status tab), so songs that will play during a show are picked for it in advance. In the last 15 minutes before a show starts or ends, the station prefers songs whose lengths add up to land right on that minute. Songs are never cut short; usually the show starts within the scheduled minute, and at worst a few seconds early or late.</p>
+<p><b>Station hours:</b> set off-the-air times on the Shows tab (turn them on in <i>Settings → Shows → Station hours</i>). The last songs are fitted to end on the off time, the sign-off clip plays, and the stream stops; listeners see "Off the air · back at …". At the on time the sign-on clip plays and the music returns. This page and background jobs keep running. The Status tab has <i>Go on air now</i> and <i>Go off air now</i> (after the current song).</p>
+<p><b>Opening and closing clips:</b> in the show editor, pick an <i>Opening clip</i> and/or <i>Closing clip</i> from the <code>show_clips</code> folder (or upload one right there, e.g. from your phone). They play in full like station IDs: the closing clip as the show ends, the opening clip as it begins (between back-to-back shows: the first show's closing clip, then the next one's opening clip). While a clip plays, the public page and lock screen show "<i>Show name</i> · opening/closing". The Status line-up shows "▶ first: …" on the song a clip comes before.</p>
 
 <h3>Time-of-day moods</h3>
 <p>Off by default. Turn it on in <i>Settings → Time of day</i> to favor calmer songs late at night and livelier ones in the morning (hours and strength adjustable). Calmer/livelier is judged from the audio analysis (tempo, busyness, brightness).</p>

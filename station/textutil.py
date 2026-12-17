@@ -57,26 +57,120 @@ def title_key(title, loose=False):
 # Ordered: first match wins. Checked against lowercased genre text / tags.
 GENRE_FAMILIES = [
     ("metal", ["metal", "grindcore", "thrash", "doom", "sludge", "djent", "metalcore", "nwobhm", "deathcore"]),
-    ("noise/industrial", ["noise", "industrial", "no wave", "power electronics", "ebm", "pigfuck", "harsh"]),
+    ("noise/industrial", ["noise", "industrial", "no wave", "power electronics", "ebm", "pigfuck", "harsh", "darkwave", "dark wave",
+                          "coldwave", "cold wave", "minimal wave", "minimal synth", "experimental", "avant", "japanoise"]),
     ("punk", ["punk", "hardcore", "emo", "oi!", "riot grrrl", "screamo", "goth", "deathrock", "death rock", "crust", "d-beat"]),
     ("blues", ["blues", "boogie"]),
     ("jazz", ["jazz", "bebop", "bop", "swing", "big band", "fusion", "dixieland"]),
     ("hip hop", ["hip hop", "hip-hop", "hiphop", "rap", "trap", "grime", "boom bap"]),
     ("soul/funk", ["soul", "r&b", "rnb", "rhythm and blues", "funk", "motown", "disco", "gospel", "doo wop", "doo-wop"]),
     ("electronic", ["electronic", "electronica", "techno", "house", "ambient", "idm", "trance", "drum and bass", "dnb",
-                    "jungle", "dubstep", "synth", "electro", "trip hop", "trip-hop", "downtempo", "breakbeat", "edm", "krautrock",
-                    "darkwave", "coldwave", "minimal wave", "new beat"]),
+                    "jungle", "dubstep", "synth", "electro", "trip hop", "trip-hop", "downtempo", "breakbeat", "edm", "new beat"]),
     ("reggae/ska", ["reggae", "ska", "dub", "dancehall", "rocksteady"]),
-    ("country/folk", ["country", "folk", "bluegrass", "americana", "singer-songwriter", "singer/songwriter", "honky", "outlaw", "cajun"]),
+    ("country/folk", ["country", "folk", "bluegrass", "americana", "honky", "outlaw", "cajun"]),
     ("classical", ["classical", "opera", "baroque", "orchestral", "symphon", "chamber", "romantic era", "contemporary classical"]),
     ("soundtrack", ["soundtrack", "score", "musical", "show tunes"]),
     ("latin/world", ["latin", "world", "afro", "bossa", "samba", "salsa", "cumbia", "flamenco", "celtic", "k-pop", "j-pop", "highlife"]),
-    ("pop", ["pop", "easy listening", "adult contemporary", "schlager", "lounge"]),
+    ("pop", ["pop", "easy listening", "adult contemporary", "schlager", "lounge", "singer-songwriter", "singer/songwriter",
+             "oldies", "girl group", "bubblegum"]),
     ("rock", ["rock", "alternative", "indie", "grunge", "new wave", "psychedel", "shoegaze", "post-punk", "garage", "britpop",
-              "surf", "rockabilly", "glam", "prog", "math"]),
+              "surf", "rockabilly", "psychobilly", "glam", "prog", "math", "kosmische", "freakbeat", "lo-fi"]),
 ]
 
 FAMILY_NAMES = [f for f, _ in GENRE_FAMILIES] + ["other"]
+
+# Sub-genres of each family: (genre, words in a tag that mean it), most specific first. A tag of the family
+# that matches none of these gets the family's general genre (named like the family: "punk", "rock"…).
+_EXACT_WORDS = {"oi"}          # words matched as the whole tag only
+SUBGENRES = {
+    "punk": [("post-hardcore", ["post-hardcore", "post hardcore"]),
+             ("pop-punk/emo", ["melodic hardcore", "pop punk", "pop-punk", "skate punk", "emo", "screamo"]),
+             ("ska-punk", ["ska punk", "ska-punk", "skacore"]),
+             ("anarcho/crust", ["crust", "d-beat", "anarcho"]),
+             ("hardcore", ["hardcore", "powerviolence", "nyhc", "youth crew", "straight edge", "thrashcore"]),
+             ("post-punk/goth", ["post-punk", "post punk", "goth", "deathrock", "death rock", "positive punk"]),
+             ("oi/street punk", ["oi!", "oi", "street punk"]),
+             ("garage punk", ["garage punk", "egg punk", "synth punk", "synth-punk", "synthpunk", "killed by death", "kbd"])],
+    "rock": [("new wave/power pop", ["new wave", "power pop", "jangle", "new romantic", "mod revival"]),
+             ("shoegaze/dream pop", ["shoegaze", "dream pop", "noise pop"]),
+             ("math/post-rock", ["post-rock", "post rock", "math"]),
+             ("krautrock/art rock", ["krautrock", "kosmische", "art rock", "prog"]),
+             ("glam/proto-punk", ["glam", "proto"]),
+             ("rockabilly/surf", ["rockabilly", "psychobilly", "surf"]),
+             ("garage/psych", ["garage", "psych", "freakbeat", "acid rock"]),
+             ("hard rock", ["hard rock", "stoner", "boogie rock", "arena rock", "aor", "heavy rock"]),
+             ("indie/alternative", ["indie", "alternative", "college", "grunge", "britpop", "lo-fi", "lofi", "slowcore",
+                                    "sadcore", "american underground"])],
+    "noise/industrial": [("noise rock", ["noise rock", "noise-rock", "pigfuck"]),
+                         ("no wave", ["no wave"]),
+                         ("darkwave/coldwave", ["darkwave", "dark wave", "coldwave", "cold wave", "minimal wave", "minimal synth",
+                                                "ebm", "electro-industrial"]),
+                         ("noise/experimental", ["experimental", "avant", "power electronics", "harsh", "japanoise", "noise"])],
+    "metal": [("grindcore", ["grind"]),
+              ("crossover", ["crossover"]),
+              ("thrash/speed", ["thrash", "speed metal"]),
+              ("death/black", ["death", "black"]),
+              ("doom/stoner", ["doom", "sludge", "stoner", "drone"])],
+    "electronic": [("synth-pop", ["synth", "electropop", "italo"]),
+                   ("trip-hop", ["trip hop", "trip-hop"]),
+                   ("drum & bass", ["drum and bass", "drum & bass", "dnb", "jungle", "breakbeat", "dubstep"]),
+                   ("techno/house", ["techno", "house", "trance", "edm", "dance", "gabber", "hardcore"]),
+                   ("ambient", ["ambient", "downtempo", "chill"])],
+    "pop": [("singer-songwriter", ["singer-songwriter", "singer/songwriter", "songwriter"]),
+            ("oldies/'60s pop", ["oldies", "girl group", "60s", "sixties", "brill building", "bubblegum"])],
+    "soul/funk": [("funk", ["funk"]), ("disco", ["disco"]),
+                  ("doo-wop", ["doo wop", "doo-wop"]),
+                  ("r&b", ["r&b", "rnb", "rhythm and blues", "new jack"]),
+                  ("gospel", ["gospel"])],
+    "country/folk": [("americana/alt-country", ["americana", "alt-country", "alt country", "cowpunk", "roots"]),
+                     ("bluegrass", ["bluegrass"]),
+                     ("folk", ["folk"]),
+                     ("country", ["country", "honky", "outlaw", "western", "cajun"])],
+    "reggae/ska": [("2 tone", ["2 tone", "two tone", "2-tone", "two-tone"]),
+                   ("ska/rocksteady", ["ska", "rocksteady"]),
+                   ("dub", ["dub"])],
+    "jazz": [("swing/big band", ["swing", "big band"])],
+}
+FAMILY_DEFAULTS = {f for f in FAMILY_NAMES if f != "other"}
+PARENT = {}
+GENRE_TREE = []          # for menus: [{"family": f, "genres": [f, sub-genres…]}]
+for _f in FAMILY_NAMES:
+    if _f == "other":
+        continue
+    PARENT[_f] = _f
+    _subs = [g for g, _ in SUBGENRES.get(_f, [])]
+    for _g in _subs:
+        PARENT[_g] = _f
+    GENRE_TREE.append({"family": _f, "genres": [_f] + _subs})
+PARENT["other"] = "other"
+GENRE_NAMES = [g for fam in GENRE_TREE for g in fam["genres"]] + ["other"]
+
+# Sub-genres of different families that sit right next to each other (a small step, like two of one family)
+GENRE_LINKS = [("garage punk", "garage/psych"), ("garage punk", "glam/proto-punk"), ("punk", "glam/proto-punk"),
+               ("post-punk/goth", "darkwave/coldwave"), ("post-punk/goth", "new wave/power pop"), ("post-punk/goth", "no wave"),
+               ("hardcore", "crossover"), ("hardcore", "grindcore"), ("anarcho/crust", "crossover"), ("anarcho/crust", "grindcore"),
+               ("ska-punk", "2 tone"), ("ska-punk", "ska/rocksteady"), ("noise rock", "post-hardcore"), ("noise rock", "math/post-rock"),
+               ("noise rock", "garage punk"), ("no wave", "krautrock/art rock"), ("pop-punk/emo", "indie/alternative"),
+               ("pop-punk/emo", "new wave/power pop"), ("new wave/power pop", "synth-pop"), ("synth-pop", "darkwave/coldwave"),
+               ("shoegaze/dream pop", "ambient"), ("americana/alt-country", "indie/alternative"), ("rockabilly/surf", "country"),
+               ("rockabilly/surf", "doo-wop"), ("doo-wop", "oldies/'60s pop"), ("trip-hop", "hip hop"), ("trip-hop", "dub"),
+               ("disco", "techno/house"), ("r&b", "hip hop"), ("hard rock", "metal"), ("hard rock", "doom/stoner"),
+               ("glam/proto-punk", "hard rock"), ("krautrock/art rock", "techno/house"), ("noise/experimental", "ambient"),
+               ("singer-songwriter", "folk"), ("gospel", "blues"), ("funk", "hip hop"), ("post-hardcore", "indie/alternative")]
+
+
+def genre_distance(a, b):
+    """0 = the same genre, 1 = the same family or linked sub-genres, 2 = neighbouring families, 3 = far apart."""
+    if a == b:
+        return 0
+    fa, fb = PARENT.get(a, "other"), PARENT.get(b, "other")
+    if "other" in (fa, fb):
+        return 2
+    if fa == fb or (a, b) in _LINKS:
+        return 1
+    if fb in GENRE_NEIGHBOURS.get(fa, ()):
+        return 2
+    return 3
 
 # Which genre groups sit next to each other. Moving to a neighbour sounds natural; a jump to a far
 # group happens over two or three songs instead of one (how strictly: the "Genre jump size" setting).
@@ -102,6 +196,7 @@ for _f, _ns in _NEAR.items():
     for _n in _ns:
         GENRE_NEIGHBOURS[_f].add(_n)
         GENRE_NEIGHBOURS[_n].add(_f)      # always both ways
+_LINKS = set(GENRE_LINKS) | {(b, a) for a, b in GENRE_LINKS}
 
 # ID3v1 numeric genres sometimes appear as "(17)" etc.
 _ID3V1 = {0: "blues", 1: "classic rock", 2: "country", 3: "dance", 4: "disco", 5: "funk", 6: "grunge", 7: "hip-hop",
@@ -110,8 +205,39 @@ _ID3V1 = {0: "blues", 1: "classic rock", 2: "country", 3: "dance", 4: "disco", 5
           26: "ambient", 32: "classical", 43: "punk", 52: "electronic", 79: "hard rock", 80: "folk"}
 
 
+def _family_of_tag(tag):
+    if tag in _SPECIAL:
+        return _SPECIAL[tag]
+    for fam, words in GENRE_FAMILIES:
+        for w in words:
+            if w in tag:
+                return fam
+    return ""
+
+
+def _leaf_of_tag(tag):
+    """One tag -> a genre (sub-genre where the tag says which), or ''."""
+    tag = tag.strip()
+    fam = _SPECIAL.get(tag) or ""
+    if not fam:
+        for part in [x.strip() for x in tag.split("/") if x.strip()] or [tag]:
+            fam = _family_of_tag(part)
+            if fam:
+                break
+    if not fam or fam == "other":
+        return fam
+    for leaf, words in SUBGENRES.get(fam, []):
+        for w in words:
+            if (w == tag) if w in _EXACT_WORDS else (w in tag):
+                return leaf
+    return fam
+
+
 def genre_family(text):
-    """Map free-form genre text (or several tags joined by commas) to a broad family, or ''."""
+    """Map free-form genre text (or several tags joined by commas) to a genre: a sub-genre like "hardcore" or
+    "post-punk/goth" where the tags say which, otherwise the family's general genre ("punk"). '' if none.
+    The first tag that maps decides the family (tags are most-voted first); a more specific tag of the same
+    family further along then picks the sub-genre ("Punk, Hardcore" -> hardcore)."""
     if not text:
         return ""
     t = text.lower()
@@ -120,26 +246,43 @@ def genre_family(text):
         t = _ID3V1.get(int(m.group(1)), "")
     if t.strip() in ("", "other", "unknown", "misc", "genre"):
         return ""
-    # several tags (most-voted first): the first one that maps decides.
-    # Names like "Pop/Rock" or "Punk/New Wave" (Plex / AllMusic) are looked up whole first.
-    for whole in [x.strip() for x in re.split(r"[,;|]", t) if x.strip()] or [t]:
-        if whole in _SPECIAL:
-            return _SPECIAL[whole]
-        for tag in [x.strip() for x in whole.split("/") if x.strip()] or [whole]:
-            if tag in _SPECIAL:
-                return _SPECIAL[tag]
-            for fam, words in GENRE_FAMILIES:
-                for w in words:
-                    if w in tag:
-                        return fam
-    return "other"
+    leaves = [_leaf_of_tag(x) for x in [x.strip() for x in re.split(r"[,;|]", t) if x.strip()] or [t]]
+    leaves = [x for x in leaves if x]
+    if not leaves:
+        return "other"
+    first = leaves[0]
+    if first in FAMILY_DEFAULTS:
+        for x in leaves[1:]:
+            if PARENT.get(x) == first and x != first:
+                return x
+    return first
+
+
+def refine_genre(genre, *texts):
+    """A general genre ("punk") made specific from other tags (Plex styles, MusicBrainz / ListenBrainz tags),
+    when they name a sub-genre of the same family. Anything else is returned unchanged."""
+    if genre not in FAMILY_DEFAULTS:
+        return genre
+    for text in texts:
+        if not text:
+            continue
+        for x in re.split(r"[,;|]", text.lower()):
+            leaf = _leaf_of_tag(x) if x.strip() else ""
+            if leaf and leaf != genre and PARENT.get(leaf) == genre:
+                return leaf
+    return genre
 
 
 # tags whose words would otherwise land in the wrong group
-_SPECIAL = {"noise pop": "rock", "post-rock": "rock", "post rock": "rock", "math rock": "rock", "dream pop": "pop",
+_SPECIAL = {"noise pop": "rock", "post-rock": "rock", "post rock": "rock", "math rock": "rock",
             "art punk": "punk", "garage punk": "punk", "egg punk": "punk", "synth-punk": "punk", "synthpunk": "punk",
             "new wave": "rock", "power pop": "rock", "jangle pop": "rock", "industrial metal": "metal", "noise rock": "noise/industrial",
             "western swing": "country/folk", "jazz-funk": "soul/funk", "acid jazz": "jazz", "ska punk": "punk", "dub techno": "electronic",
+            "proto-punk": "rock", "proto punk": "rock", "protopunk": "rock", "cowpunk": "country/folk", "thrashcore": "punk",
+            "2 tone": "reggae/ska", "two tone": "reggae/ska", "2-tone": "reggae/ska", "two-tone": "reggae/ska",
+            "dream pop": "rock", "hardcore techno": "electronic", "happy hardcore": "electronic", "gabber": "electronic",
+            "electro-industrial": "noise/industrial", "synth punk": "punk", "deathrock": "punk", "death rock": "punk",
+            "oi": "punk", "oi!": "punk",
             # Plex / AllMusic genre names
             "pop/rock": "rock", "punk/new wave": "punk", "alternative/indie rock": "rock", "alternative pop/rock": "rock",
             "r&b": "soul/funk", "rap": "hip hop", "stage & screen": "soundtrack", "international": "latin/world",

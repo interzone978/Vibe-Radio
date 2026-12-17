@@ -187,6 +187,11 @@ class ListenerQueue(collections.deque):
         return self is other
 
 
+def connected_next(a_row, b_row):
+    """b_row continues a connected set started by a_row (never split by signing off)."""
+    return bool(a_row and b_row and a_row.get("pair_next") is not None and a_row["pair_next"] == b_row.get("id"))
+
+
 class Broadcaster:
     """Fan-out of encoded MP3 bytes to connected listeners."""
 
@@ -235,6 +240,15 @@ class Broadcaster:
         with self.lock:
             return len(self.listeners)
 
+    def disconnect_all(self):
+        """Off the air: every listener's stream ends (players show it as stopped)."""
+        with self.lock:
+            for q in self.listeners:
+                q.append(None)
+            self.listeners.clear()
+            self.burst.clear()
+            self.burst_bytes = 0
+
 
 # ----------------------------------------------------------------------------
 # The engine
@@ -270,12 +284,50 @@ def load_track(track_id, keep_connected=True):
     return d
 
 
+_CLIP_CACHE = {}
+
+
+def clip_row(path, artist, title, kind="id"):
+    """A short clip (station ID or show clip) as a row the mixer can play. Always played whole."""
+    try:
+        key = (path, os.path.getmtime(path))
+    except OSError:
+        return None
+    info = _CLIP_CACHE.get(key)
+    if info is None:
+        info = {"cue_in": None, "cue_out": None, "loudness": None, "start_type": "build", "end_type": "decay",
+                "fade_len": 1.0, "in_db": None, "out_db": None, "length": 10.0}
+        try:
+            from analyzer import analyze_array, decode_mono, SR as ASR
+            x = decode_mono(path, ffmpeg_path())
+            a = analyze_array(x)
+            info.update({k: a[k] for k in info if k in a})
+            info["length"] = len(x) / ASR
+        except Exception as e:
+            log.debug("Clip not analyzed (%s): %s", path, e)
+        _CLIP_CACHE[key] = info
+    row = dict(info, id=None, is_id=True, clip_kind=kind, path=path, artist=artist, title=title,
+               album=None, year=None, duration=None, pair_next=None)
+    row["cue_out"] = None          # play right to the end of the file (a clip's last note or echo is never trimmed)
+    row["length"] = max(0.0, info["length"] - (info.get("cue_in") or 0))
+    return row
+
+
+def play_length(row):
+    """Seconds a row plays on air (estimate)."""
+    if row is None:
+        return 0.0
+    if row.get("length"):
+        return float(row["length"])
+    co, ci, du = row.get("cue_out"), row.get("cue_in") or 0, row.get("duration") or 0
+    return float((co - ci) if co else du) or 210.0
+
+
 class StationIDs:
     """Short clips played between songs every so often. Missing/empty folder = no IDs."""
 
     def __init__(self, settings):
         self.settings = settings
-        self.cache = {}
         self.last = None
 
     def files(self):
@@ -292,22 +344,7 @@ class StationIDs:
         choices = [f for f in files if f != self.last] or files
         path = random.choice(choices)
         self.last = path
-        key = (path, os.path.getmtime(path))
-        info = self.cache.get(key)
-        if info is None:
-            info = {"cue_in": None, "cue_out": None, "loudness": None, "start_type": "build", "end_type": "decay",
-                    "fade_len": 1.0, "in_db": None, "out_db": None}
-            try:
-                from analyzer import analyze_array, decode_mono
-                a = analyze_array(decode_mono(path, ffmpeg_path()))
-                info.update({k: a[k] for k in info})
-            except Exception as e:
-                log.debug("Station ID not analyzed (%s): %s", path, e)
-            self.cache[key] = info
-        row = dict(info, id=None, is_id=True, path=path, artist=self.settings["station_name"], title="Station ID",
-                   album=None, year=None, duration=None, pair_next=None)
-        row["cue_out"] = None          # play right to the end of the file (an ID's last note or echo is never trimmed)
-        return row
+        return clip_row(path, self.settings["station_name"], "Station ID")
 
 
 class Mixer:
@@ -330,6 +367,10 @@ class Mixer:
         self.locked = None
         self.current_id = None
         self.why = collections.OrderedDict()     # track id -> "Why this song?" details (line-up + last songs played)
+        self.cur_row, self.cur_air, self.cur_show_id = None, None, None
+        self.clip_on_air = None                  # (start, end, label) while a show clip plays
+        self.hours = None                        # StationHours (set by the app)
+        self.off_air = False
         self.skip_on_start = set()
         self.gen = 0                        # bumped on every re-plan, so stale background picks are discarded
         self.plan_event = threading.Event()
@@ -414,10 +455,18 @@ class Mixer:
         return self.t_start + (self.frames_out + extra_frames) / SR
 
     def _go_on_air(self, row, at):
+        self.cur_row, self.cur_air = row, at
         if row.get("is_id"):
-            log.info("Station ID: %s", os.path.basename(row["path"]))
+            if row.get("clip_kind") == "show":
+                log.info("Show clip: %s (%s)", row["title"], os.path.basename(row["path"]))
+                self.clip_on_air = (at, at + play_length(row), row["title"])
+            else:
+                log.info("Station ID: %s", os.path.basename(row["path"]))
             return
+        self.clip_on_air = None
+        self.cur_show_id = row.get("show_id")
         info = {k: row.get(k) for k in ("id", "artist", "title", "album", "year", "duration", "reason", "is_new")}
+        info["length"] = round(play_length(row), 1)      # how long it plays on air (for the progress bar)
         track_id, akey, alkey = row["id"], row["artist_key"], row["album_key"]
         with self.lock:
             self.timeline.append((at, info))
@@ -442,18 +491,19 @@ class Mixer:
         self.plan_event.set()
 
     # ------------------------------------------------------------------ line-up
-    def _pick_row(self, prev_id, allow_pair=True):
+    def _pick_row(self, prev_id, allow_pair=True, at=None, fit=None):
         """Ask the picker for a song to follow prev_id; returns a loaded row or None."""
         keep = self.settings["keep_connected"]
         for _ in range(20):
-            tid = self.picker.pick(prev_id, allow_pair=allow_pair)
+            tid = self.picker.pick(prev_id, allow_pair=allow_pair, at=at, fit=fit)
             if tid is None:
                 return None
             reason, rid = self.picker.last_reason, self.picker.last_request_id
             row = load_track(tid, keep)
             if row and os.path.exists(row["path"]):
                 row.update(reason=reason, is_new=self.picker.is_new(tid), request_id=rid,
-                           queued=(reason == "queued by admin"))
+                           queued=(reason == "queued by admin"), show_id=(self.picker.last_show or {}).get("id"),
+                           planned_at=at)
                 self._remember_why(tid, prev_id, row)
                 if self.on_pick:
                     try:
@@ -502,13 +552,200 @@ class Mixer:
             except Exception:
                 log.exception("Planning the line-up failed")
 
+    # ---- timing: when each planned song will start, so shows start and end on the minute
+    def _estimate(self):
+        """[(row, expected start)] for the locked song and the line-up, plus when the next song would start
+        and the row it would follow. Must be called with lineup_lock held."""
+        s = self.settings
+        cur = self.cur_row
+        t = (self.cur_air or time.time()) + play_length(cur)
+        t = max(t, time.time())
+        prev, out = cur, []
+        for r in list(getattr(self, "_after", [])) + ([self.locked] if self.locked else []) + list(self.lineup):
+            if prev is not None and not prev.get("is_id"):
+                t -= plan_transition(prev, r, s).get("overlap", 0) if not r.get("before_clips") else 0
+            for c in r.get("before_clips") or []:
+                t += play_length(c)
+            out.append((r, t))
+            t += play_length(r)
+            prev = r
+        if prev is not None and not prev.get("is_id"):
+            t -= min(s["standard_overlap_seconds"], 4) * 0.5       # the next join's overlap, roughly
+        return out, t, prev
+
+    def _show_clip(self, show, which):
+        name = (show or {}).get("open_clip" if which == "open" else "close_clip")
+        if not name:
+            return None
+        path = os.path.join(self.settings.path_setting("show_clip_folder"), os.path.basename(name))
+        if not os.path.isfile(path):
+            log.warning("Show clip not found: %s", path)
+            return None
+        return clip_row(path, self.settings["station_name"], "%s · %s" % (show["name"], "opening" if which == "open" else "closing"),
+                        kind="show")
+
+    def _plan_next(self, prev_id):
+        """Pick the next song for the line-up, knowing when it will play. Returns the row or None."""
+        with self.lineup_lock:
+            _, t_next, prev_row = self._estimate()
+            prev_show = (prev_row or {}).get("show_id") if prev_row is not self.cur_row else self.cur_show_id
+        p = self.picker
+        at, fit, filler = t_next, None, None
+        hours = self.hours
+        if hours is not None:
+            if hours.is_off(t_next) or self.off_air:
+                return None                                   # off the air then: nothing more to plan
+            off_b = hours.next_off_start(t_next, t_next + 15 * 60)
+            show_b = p.show_changes(t_next - 1, t_next + 15 * 60)
+            if off_b and (not show_b or off_b <= show_b[0][0]):
+                sign_off = self._sign_clip("off")
+                target = off_b - (play_length(sign_off) if sign_off else 0)
+                left = target - t_next
+                if left <= 90:
+                    # a short song that ends right on the minute, if there is one; else that's the last song
+                    row = self._pick_row(prev_id, at=t_next, fit=left) if left > 20 else None
+                    if row is not None and left <= play_length(row) <= left + 55:
+                        return row
+                    if row is not None:
+                        self.picker.release([row])
+                    return None
+                return self._pick_row(prev_id, at=t_next, fit=left)
+        changes = p.show_changes(t_next - 1, t_next + 15 * 60)
+        if changes:
+            b, old, new = changes[0]
+            close = self._show_clip(old, "close") if old else None
+            target = b - (play_length(close) if close else 0)     # the old show's closing clip ends as the new one starts
+            left = target - t_next
+            if left <= 90:
+                # only a short gap is left: a short song that ends right on the minute, if there is one
+                row = self._pick_row(prev_id, at=t_next, fit=left) if left > 20 else None
+                if row is not None and left <= play_length(row) <= left + 55:
+                    return row
+                if row is not None:
+                    self.picker.release([row])
+                # otherwise the next song belongs to the new show (a station ID may fill part of the gap)
+                at = b
+                if left > 3 and self.settings["station_ids_enabled"]:
+                    filler = self.ids.pick()
+            else:
+                fit = left
+        row = self._pick_row(prev_id, at=at, fit=fit)
+        if row is None:
+            return None
+        if filler is not None:
+            filler = dict(filler)
+        # a show change between the previous song and this one: closing clip, then opening clip
+        new_id = row.get("show_id")
+        if new_id != prev_show:
+            clips = []
+            if prev_show:
+                c = self._show_clip(p.show_by_id(prev_show), "close")
+                if c:
+                    clips.append(c)
+            if new_id:
+                c = self._show_clip(p.show_by_id(new_id), "open")
+                if c:
+                    clips.append(c)
+            if filler is not None:
+                clips.insert(0, filler)
+            if clips:
+                row["before_clips"] = clips
+        elif filler is not None:
+            row["before_clips"] = [filler]
+        return row
+
+    def _sign_clip(self, which):
+        """The sign-off ('off') or sign-on ('on') clip chosen on the Shows tab, as a playable row (or None)."""
+        try:
+            name = db.get_meta(db.connect(), "signoff_clip" if which == "off" else "signon_clip")
+        except Exception:
+            name = None
+        if not name:
+            return None
+        path = os.path.join(self.settings.path_setting("show_clip_folder"), os.path.basename(name))
+        if not os.path.isfile(path):
+            log.warning("Sign-%s clip not found: %s", which, path)
+            return None
+        return clip_row(path, self.settings["station_name"], "Signing off" if which == "off" else "Signing on", kind="show")
+
+    def _play_whole(self, row):
+        """Play a clip from start to end, nothing mixed in."""
+        r = TrackReader(row, self._gain(row))
+        self._go_on_air(row, self._air_time())
+        try:
+            while not self.stop_event.is_set():
+                c = r.read(CHUNK)
+                if len(c) == 0:
+                    break
+                self._emit(c)
+        finally:
+            r.close()
+
+    def _off_air_break(self, tail, sign_off=True):
+        """Sign off: the end of the last song, the sign-off clip, then quiet until the on time. Then sign on."""
+        if sign_off:
+            self._emit(tail)
+            clip = self._sign_clip("off")
+            if clip:
+                log.info("Transition (song ends, then the sign-off clip)")
+                self._play_whole(clip)
+            self._emit(np.zeros((int(SR * 1.5), CH), np.float32))
+        # let the last of the audio reach the listeners before hanging up
+        wait = self._air_time() - time.time()
+        if wait > 0:
+            self.stop_event.wait(min(wait, LEAD_SECONDS + 2))
+        self.off_air = True
+        self.clip_on_air = None
+        with self.lineup_lock:
+            dropped, self.lineup, self.locked = list(self.lineup), [], None
+            self.gen += 1
+        self.picker.release(dropped)
+        self.bc.disconnect_all()
+        h = self.hours
+        now = time.time()
+        # signed off a little early (no song fitted the last minute): stay off from now until the on time
+        off_start = h.next_off_start(now, now + 5 * 60) if h else None
+        back = h.next_change(off_start, 9 * 86400) if h and off_start else None
+        log.info("Off the air%s", (" until " + time.strftime("%a %H:%M", time.localtime(back))) if back else " (until it's put back on)")
+        while not self.stop_event.is_set() and h is not None and \
+                ((off_start and time.time() < off_start and not (h.override and h.override[0] == "on")) or h.is_off()):
+            self.stop_event.wait(5)
+        self.off_air = False
+        if self.stop_event.is_set():
+            return
+        log.info("Back on the air")
+        self.frames_out = 0
+        self.t_start = time.time()
+        self.cur_row, self.cur_air = None, time.time()
+        clip = self._sign_clip("on")
+        if clip:
+            self._play_whole(clip)
+        self.fill_lineup()
+
+    def check_schedule(self):
+        """Backup for drifting times: a planned song that now falls in a different show is planned again."""
+        p = self.picker
+        with self.lineup_lock:
+            est, _, _ = self._estimate()
+            est = est[len(est) - len(self.lineup):] if self.lineup else []
+            bad = None
+            for i, (r, t) in enumerate(est):
+                # a little leeway: songs are fitted to land up to a minute either side of a show change
+                ok = {(p.active_show(x) or {}).get("id") for x in (t - 30, t, t + 90)}
+                if r.get("show_id") not in ok:
+                    bad = i
+                    break
+        if bad is not None:
+            log.info("Show times shifted: planning the line-up again from song %d", bad + 1)
+            self.replan(bad)
+
     def _fill_lineup_now(self):
         for _ in range(LINEUP_SIZE * 3):
             with self.lineup_lock:
                 if len(self.lineup) >= LINEUP_SIZE:
                     return
                 gen, prev = self.gen, self._plan_prev()
-            row = self._pick_row(prev)                   # slow part: no lock held
+            row = self._plan_next(prev)                  # slow part: no lock held
             if row is None:
                 return
             with self.lineup_lock:
@@ -572,6 +809,8 @@ class Mixer:
         if locked is None:
             # nothing planned yet (first song, or everything was skipped): pick right now
             locked = self._pick_row(current_id, allow_pair=allow_pair)
+            if locked is not None:
+                locked["unplanned"] = True
             with self.lineup_lock:
                 self.locked = locked
         self.plan_event.set()
@@ -586,10 +825,13 @@ class Mixer:
     def get_lineup(self):
         """For the admin page: the locked next song (if any) followed by the planned ones."""
         with self.lineup_lock:
+            eta = {id(r): t for r, t in self._estimate()[0]}
+            extra = lambda r: {"eta": eta.get(id(r)), "clips": [c["title"] for c in r.get("before_clips") or []]}
             out = []
             if self.locked and not self.locked.get("is_id"):
-                out.append(dict(_info(self.locked), locked=True, skip_pending=self.locked["id"] in self.skip_on_start))
-            out += [dict(_info(r), locked=False) for r in self.lineup]
+                out.append(dict(_info(self.locked), locked=True, skip_pending=self.locked["id"] in self.skip_on_start,
+                                **extra(self.locked)))
+            out += [dict(_info(r), locked=False, **extra(r)) for r in self.lineup]
             return out
 
     def lineup_remove(self, track_id=None, artist_key=None, album_key=None):
@@ -654,6 +896,8 @@ class Mixer:
         self._start_encoder()
         self.frames_out = 0
         self.t_start = time.time()
+        if self.hours is not None and self.hours.is_off():
+            self._off_air_break(None, sign_off=False)        # started during off hours: wait for the on time
         a_row = None
         while a_row is None and not self.stop_event.is_set():
             a_row = self._pick_row(None)
@@ -667,7 +911,7 @@ class Mixer:
         self.fill_lineup()
         log.info("On air: %s - %s", a_row["artist"], a_row["title"])
         b_row = None
-        after_id = None                 # the song to play after a station ID
+        self._after = after = []        # what plays after a station ID or show clip (seen by the timing estimate)
         a_fadein = None                 # (curve position, total frames) carried over from transition
         songs_since_id, id_due = 0, self._id_interval()
 
@@ -728,6 +972,33 @@ class Mixer:
                         self.locked = None
                     b_row = None
             a.close()
+            # station hours: time to sign off?
+            if self.hours is not None and not connected_next(a_row, b_row):
+                t_end = self._air_time() + len(tail) / SR
+                off_clip = self._sign_clip("off")
+                clip_len = play_length(off_clip) if off_clip else 0
+                planned = b_row is not None and not b_row.get("unplanned")
+                # sign off at the off time; up to 90 s early only when no song was planned to fill that last stretch
+                if self.hours.is_off(t_end + clip_len + 5) or (not planned and self.hours.is_off(t_end + clip_len + 90)):
+                    if b_row is not None and b_row.get("id") is not None:
+                        with self.lineup_lock:
+                            self.picker.release([b_row])
+                            self.locked = None
+                    after.clear()
+                    self._off_air_break(tail)
+                    if self.stop_event.is_set():
+                        return
+                    a_row = None
+                    while a_row is None and not self.stop_event.is_set():
+                        a_row = self.take_next(None)
+                    if a_row is None:
+                        return
+                    a_gain = self._gain(a_row)
+                    a = TrackReader(a_row, a_gain)
+                    a_air = self._air_time()
+                    self._go_on_air(a_row, a_air)
+                    b_row, a_fadein = None, None
+                    continue
             if b_row is None:
                 b_row = self.take_next(a_row["id"], allow_pair=not skipped)
             if b_row is None:
@@ -735,12 +1006,19 @@ class Mixer:
 
             connected = (not skipped and a_row.get("pair_next") is not None and a_row["pair_next"] == b_row.get("id"))
 
+            # show clips (and a gap-filling station ID) planned before this song
+            clips = b_row.pop("before_clips", None) if not connected else None
+            if clips:
+                after[:0] = clips[1:] + [b_row]
+                b_row = clips[0]
+                songs_since_id, id_due = 0, self._id_interval()
             # station ID between songs (never inside connected tracks)
-            if (not connected and not skipped and not a_row.get("is_id") and not b_row.get("is_id")
+            elif (not connected and not skipped and not a_row.get("is_id") and not b_row.get("is_id")
                     and self.settings["station_ids_enabled"] and songs_since_id >= id_due):
                 id_row = self.ids.pick()
                 if id_row:
-                    after_id, b_row = b_row, id_row
+                    after.insert(0, b_row)
+                    b_row = id_row
                 songs_since_id, id_due = 0, self._id_interval()
 
             if connected:
@@ -796,4 +1074,4 @@ class Mixer:
             if not b_row.get("is_id"):
                 songs_since_id += 1
             a, a_row, a_gain, a_air = b, b_row, b_gain, b_on_air
-            b_row, after_id = after_id, None
+            b_row = after.pop(0) if after else None

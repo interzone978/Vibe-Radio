@@ -22,6 +22,7 @@ import json
 import logging
 import mimetypes
 import os
+import re
 import posixpath
 import socket
 import threading
@@ -32,12 +33,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import db
 import netutil
 import mbimport
+import mixer
 import plexsonic
 from textutil import album_is_live
 import pairs
 from config import BASE_DIR, DATA_DIR, SCHEMA
 from picker import DAY_NAMES, holiday_in_season
-from textutil import FAMILY_NAMES, genre_family
+from textutil import FAMILY_NAMES, GENRE_NAMES, GENRE_TREE, PARENT, genre_family, refine_genre
 
 log = logging.getLogger("server")
 
@@ -49,7 +51,8 @@ def _track_json(t):
     if not t:
         return None
     return {"id": t["id"], "artist": t["artist"], "title": t["title"], "album": t["album"], "year": t["year"],
-            "duration": round(t.get("duration") or 0), "started": t.get("started"), "art": "/api/art/%d" % t["id"],
+            "duration": round(t.get("duration") or 0), "started": t.get("started"), "length": t.get("length"),
+            "art": "/api/art/%d" % t["id"],
             "is_new": bool(t.get("is_new"))}
 
 
@@ -67,6 +70,29 @@ def _likes_changed(app):
             _likes_timer = threading.Timer(300, app.picker.request_reload)
             _likes_timer.daemon = True
             _likes_timer.start()
+
+
+def _genre_match(g, want):
+    """Library filter: "none" = no genre yet, a family name ("punk") = the whole family, else that sub-genre."""
+    if want == "none":
+        return not g
+    if want in FAMILY_NAMES and want != "other":
+        return PARENT.get(g) == want
+    return g == want
+
+
+def show_clip_files(settings):
+    folder = settings.path_setting("show_clip_folder")
+    try:
+        return sorted((f for f in os.listdir(folder) if f.lower().endswith(mixer.AUDIO_EXTS)), key=str.lower)
+    except OSError:
+        return []
+
+
+def _clip_now(app):
+    c = app.mixer.clip_on_air
+    now = time.time()
+    return c[2] if c and c[0] <= now < c[1] else None
 
 
 def app_settings_plex_info(app):
@@ -234,7 +260,8 @@ class PublicHandler(BaseHandler):
         out = {"station": s["station_name"], "now": _track_json(cur), "next": _track_json(nxt),
                "recent": [_track_json(r) for r in recent[: s["recent_tracks_shown"]]],
                "listeners": app.broadcaster.count(), "server_time": time.time(),
-               "show": show["name"] if show else None,
+               "show": show["name"] if show else None, "clip": _clip_now(app),
+               "off_air": ({"back": app.hours.back_on_at()} if app.mixer.off_air else None),
                "features": {"likes": s["likes_enabled"], "requests": s["requests_enabled"],
                             "requests_need_approval": s["requests_need_approval"]}}
         if cur and s["likes_enabled"]:
@@ -346,6 +373,8 @@ class PublicHandler(BaseHandler):
     # ---- stream
     def stream(self, head):
         app = self.app
+        if app.mixer.off_air:
+            return self.send_error(503, "Off the air")
         if app.broadcaster.connections() >= app.settings["max_listeners"] + 5 or \
                 app.broadcaster.count() >= app.settings["max_listeners"]:
             return self.send_error(503, "Station is full")
@@ -454,12 +483,14 @@ class AdminHandler(BaseHandler):
             "/api/boosts": lambda: self.boosts(),
             "/api/pairs": lambda: self.pairs_list(q1("view", "connected")),
             "/api/shows": lambda: {"shows": [dict(r) for r in db.connect().execute("SELECT * FROM shows ORDER BY id")],
-                                   "genres": FAMILY_NAMES, "days": DAY_NAMES,
+                                   "genres": GENRE_TREE, "days": DAY_NAMES,
                                    "active": self.app.picker.active_show()},
             "/api/stats": lambda: self.stats(int(q1("days", "7") or 7)),
             "/api/why": lambda: self.why(int(q1("id", "0") or 0)),
             "/api/styles": lambda: {"styles": self.app.picker.styles()},
             "/api/shows/size": lambda: self.show_size(q1("kind"), q1("value")),
+            "/api/station_hours": lambda: self.station_hours(),
+            "/api/show_clips": lambda: {"clips": show_clip_files(self.app.settings)},
             "/api/backups": lambda: {"backups": self.app.backups.list(), "state": self.app.backups.state,
                                      "folder": self.app.backups.folder()},
         }
@@ -487,6 +518,8 @@ class AdminHandler(BaseHandler):
             return self.import_mbids()
         if urllib.parse.urlparse(self.path).path == "/api/plex/upload":
             return self.plex_upload()
+        if urllib.parse.urlparse(self.path).path == "/api/show_clips/upload":
+            return self.clip_upload()
         body = self.read_json(1_000_000)
         if body is None:
             return self.send_json({"error": "bad json"}, 400)
@@ -604,6 +637,34 @@ class AdminHandler(BaseHandler):
             pos = app.mixer.insert_at(tid, body.get("position", 0))
             where = "next" if pos == 1 else "as song %d of the line-up" % pos
             return ok(message='"%s" by %s plays %s.' % (r["title"], r["artist"], where))
+        if p == "/api/station_hours":
+            rows = []
+            for w in body.get("windows") or []:
+                days = ",".join(str(int(d)) for d in (w.get("days") or []) if str(d).isdigit() and 0 <= int(d) <= 6)
+                st, en = str(w.get("start") or ""), str(w.get("end") or "")
+                if days and re.fullmatch(r"\d{1,2}:\d{2}", st) and re.fullmatch(r"\d{1,2}:\d{2}", en) and st != en:
+                    rows.append((days, st, en, 1 if w.get("enabled", True) else 0))
+            have = set(show_clip_files(app.settings))
+            clip = lambda k: os.path.basename(str(body.get(k) or "")) if os.path.basename(str(body.get(k) or "")) in have else ""
+
+            def save(c):
+                c.execute("DELETE FROM off_hours")
+                c.executemany("INSERT INTO off_hours (days, start, end, enabled) VALUES (?,?,?,?)", rows)
+                db.set_meta(c, "signoff_clip", clip("signoff_clip"))
+                db.set_meta(c, "signon_clip", clip("signon_clip"))
+            db.write(save)
+            app.hours.changed()
+            app.mixer.replan(0)          # fit the line-up to the new off time
+            return ok(message="Station hours saved.")
+        if p == "/api/onair":
+            if body.get("on"):
+                app.hours.go_on_now()
+                msg = "Going on the air (within a few seconds)."
+            else:
+                app.hours.go_off_now()
+                app.mixer.replan(0)
+                msg = "Going off the air when the current song ends."
+            return ok(message=msg)
         if p == "/api/stop":
             self.send_json({"ok": True})
             threading.Timer(0.5, app.stop_station).start()
@@ -628,6 +689,8 @@ class AdminHandler(BaseHandler):
         if p == "/api/shows/delete":
             conn.execute("DELETE FROM shows WHERE id=?", (int(body["id"]),))
             conn.commit()
+            app.picker.shows_changed()
+            app.mixer.replan(0)
             return ok()
         if p == "/api/rescan":
             res = app.request_rescan(body.get("folder") or None, bool(body.get("reread")))
@@ -708,10 +771,12 @@ class AdminHandler(BaseHandler):
         for t in app.mixer.get_lineup():
             d = full(t)
             if d:
-                d.update(locked=t["locked"], skip_pending=t.get("skip_pending", False))
+                d.update(locked=t["locked"], skip_pending=t.get("skip_pending", False), eta=t.get("eta"), clips=t.get("clips") or [])
                 lineup.append(d)
         return {
             "now": full(cur), "next": full(nxt), "lineup": lineup, "recent": [_track_json(r) for r in recent[:30]],
+            "clip": _clip_now(app), "server_time": time.time(),
+            "off_air": app.mixer.off_air, "hours": app.hours.status(),
             "listeners": app.broadcaster.count(), "peak_today": self._peak_today(),
             "library": app.counts,
             "songlist": app.picker.state, "on_air": app.on_air(), "pairs_job": app.pairs_job, "plex": app.plex.state, "mb_min_songs": app.settings["mb_min_songs"],
@@ -813,7 +878,7 @@ class AdminHandler(BaseHandler):
         arts = {}
         for i in range(0, len(akeys), 500):
             part = akeys[i:i + 500]
-            for r in conn.execute("SELECT artist_key, genre_override, genre_family, mb_tags FROM artists WHERE artist_key IN (%s)"
+            for r in conn.execute("SELECT artist_key, genre_override, genre_family, mb_tags, plex_styles FROM artists WHERE artist_key IN (%s)"
                                   % ",".join("?" * len(part)), part):
                 arts[r["artist_key"]] = r
         out = {}
@@ -822,8 +887,11 @@ class AdminHandler(BaseHandler):
             mb = (a["mb_tags"] if a else "") or ""
             files = ", ".join(sorted(d["raw"], key=lambda x: -d["raw"][x])[:4])
             tags = "; ".join(x for x in (("File tags: " + files) if files else "", ("MusicBrainz: " + mb) if mb else "") if x)
+            plex = (a["plex_styles"] if a and app_settings_plex_info(self.app) else "") or ""
+            if plex:
+                tags += ("; " if tags else "") + "Plex: " + plex
             if a and a["genre_override"]:
-                out[k] = {"genre": a["genre_override"], "source": "set by you", "tags": tags}
+                out[k] = {"genre": refine_genre(a["genre_override"], plex, mb), "source": "set by you", "tags": tags}
                 continue
             if d["fams"]:
                 g = max(d["fams"], key=lambda f: d["fams"][f])
@@ -832,6 +900,9 @@ class AdminHandler(BaseHandler):
                 g, src = a["genre_family"], "from MusicBrainz"
             else:
                 g, src = "", "no genre yet"
+            g2 = refine_genre(g, plex, mb) if g else g      # "punk" made specific by Plex styles / MusicBrainz tags
+            if g2 != g:
+                g, src = g2, src + ", refined by " + ("Plex" if refine_genre(g, plex) == g2 else "MusicBrainz")
             out[k] = {"genre": g, "source": src, "tags": tags}
         return out
 
@@ -840,7 +911,7 @@ class AdminHandler(BaseHandler):
         conn = db.connect()
         if genre:
             info = self._genre_info(conn)
-            keys = [k for k, v in info.items() if v["genre"] == (genre if genre != "none" else "")]
+            keys = [k for k, v in info.items() if _genre_match(v["genre"], genre)]
         else:
             keys = [r[0] for r in conn.execute("SELECT DISTINCT artist_key FROM tracks WHERE missing=0 AND artist_key != ''")]
         counts = {}
@@ -848,7 +919,7 @@ class AdminHandler(BaseHandler):
             c = k[:1]
             c = c if "a" <= c <= "z" else "#"
             counts[c] = counts.get(c, 0) + 1
-        return {"letters": counts, "total": len(keys), "genres": FAMILY_NAMES}
+        return {"letters": counts, "total": len(keys), "genres": GENRE_TREE}
 
     def browse_artists(self, letter, text, genre=""):
         conn = db.connect()
@@ -872,7 +943,7 @@ class AdminHandler(BaseHandler):
         out = []
         for r in rows:
             g = info.get(r["artist_key"], {"genre": "", "source": "no genre yet", "tags": ""})
-            if genre and g["genre"] != (genre if genre != "none" else ""):
+            if genre and not _genre_match(g["genre"], genre):
                 continue
             out.append(dict(r, **g))
         return {"artists": out[:1500], "more": len(out) > 1500}
@@ -915,8 +986,8 @@ class AdminHandler(BaseHandler):
 
     def set_genre(self, body):
         fam = (body.get("family") or "").strip()
-        if fam and fam not in FAMILY_NAMES:
-            return self.send_json({"ok": False, "message": "Unknown genre group."}, 400)
+        if fam and fam not in GENRE_NAMES:
+            return self.send_json({"ok": False, "message": "Unknown genre."}, 400)
         key = body.get("key") or ""
         if body.get("kind") == "artist":
             name = self._ensure_artist(key)
@@ -1110,17 +1181,58 @@ class AdminHandler(BaseHandler):
     def save_show(self, body):
         conn = db.connect()
         days = ",".join(str(int(d)) for d in body.get("days", []) if str(d).isdigit() and 0 <= int(d) <= 6)
+        have = set(show_clip_files(self.app.settings))
+        clip = lambda k: (os.path.basename(str(body.get(k) or "")) if os.path.basename(str(body.get(k) or "")) in have else None)
         vals = (str(body.get("name") or "Show")[:60], days, str(body.get("start") or "20:00"), str(body.get("end") or "21:00"),
                 body.get("kind") if body.get("kind") in ("genre", "decade", "year", "folder", "artist", "style") else "genre",
                 str(body.get("value") or ""), max(0.0, min(1.0, float(body.get("share", 0.8)))),
-                1 if body.get("enabled", True) else 0)
+                1 if body.get("enabled", True) else 0, clip("open_clip"), clip("close_clip"))
         if body.get("id"):
-            conn.execute("UPDATE shows SET name=?, days=?, start=?, end=?, kind=?, value=?, share=?, enabled=? WHERE id=?",
-                         vals + (int(body["id"]),))
+            conn.execute("UPDATE shows SET name=?, days=?, start=?, end=?, kind=?, value=?, share=?, enabled=?, "
+                         "open_clip=?, close_clip=? WHERE id=?", vals + (int(body["id"]),))
         else:
-            conn.execute("INSERT INTO shows (name, days, start, end, kind, value, share, enabled) VALUES (?,?,?,?,?,?,?,?)", vals)
+            conn.execute("INSERT INTO shows (name, days, start, end, kind, value, share, enabled, open_clip, close_clip) "
+                         "VALUES (?,?,?,?,?,?,?,?,?,?)", vals)
         conn.commit()
+        self.app.picker.shows_changed()
+        self.app.mixer.replan(0)        # the new times and clips apply to the songs already planned
         self.send_json({"ok": True})
+
+    def clip_upload(self):
+        """An opening/closing clip for a show, uploaded from the show editor (e.g. from a phone)."""
+        raw = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("name", [""])[0]
+        name = os.path.basename(raw.replace("\\", "/")).strip()
+        name = "".join(ch for ch in name if ch.isalnum() or ch in " ._-()").strip(" .")
+        if not name.lower().endswith(mixer.AUDIO_EXTS):
+            return self.send_json({"ok": False, "message": "That doesn't look like an audio file (MP3, WAV, M4A, FLAC, OGG)."}, 400)
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > 100_000_000:
+            return self.send_json({"ok": False, "message": "No file, or the file is too big (100 MB max)."}, 400)
+        folder = self.app.settings.path_setting("show_clip_folder")
+        os.makedirs(folder, exist_ok=True)
+        dest = os.path.join(folder, name)
+        tmp = dest + ".part"
+        with open(tmp, "wb") as f:
+            left = n
+            while left > 0:
+                chunk = self.rfile.read(min(1 << 20, left))
+                if not chunk:
+                    break
+                f.write(chunk)
+                left -= len(chunk)
+        if left:
+            os.remove(tmp)
+            return self.send_json({"ok": False, "message": "The upload was cut off; please try again."})
+        os.replace(tmp, dest)
+        log.info("Show clip uploaded: %s", name)
+        self.send_json({"ok": True, "name": name, "message": "Uploaded %s." % name})
+
+    def station_hours(self):
+        conn = db.connect()
+        return {"windows": [dict(r) for r in conn.execute("SELECT * FROM off_hours ORDER BY id")],
+                "signoff_clip": db.get_meta(conn, "signoff_clip") or "", "signon_clip": db.get_meta(conn, "signon_clip") or "",
+                "clips": show_clip_files(self.app.settings), "status": self.app.hours.status(), "days": DAY_NAMES,
+                "off_air": self.app.mixer.off_air}
 
     def why(self, tid):
         d = self.app.mixer.why.get(tid)
@@ -1133,6 +1245,23 @@ class AdminHandler(BaseHandler):
                                                      % ",".join("?" * len(d["runners"])), d["runners"])}
             d["runners"] = [{"artist": rows[i]["artist"], "title": rows[i]["title"]} for i in d["runners"] if i in rows]
         return d
+
+    def _genre_mix(self, conn, since):
+        """Plays per genre (as the song picker sees them: sub-genres made specific by Plex / MusicBrainz) and per family."""
+        lib = getattr(self.app.picker, "lib", None)
+        per = {}
+        rows = conn.execute("SELECT track_id, COUNT(*) n FROM plays WHERE started>=? AND track_id IS NOT NULL GROUP BY 1",
+                            (since,)).fetchall()
+        for r in rows:
+            i = lib.index.get(r["track_id"]) if lib is not None else None
+            g = GENRE_NAMES[int(lib.family[i])] if i is not None and lib.family[i] >= 0 else "unknown"
+            per[g] = per.get(g, 0) + r["n"]
+        fams = {}
+        for g, n in per.items():
+            f = PARENT.get(g, g)
+            fams[f] = fams.get(f, 0) + n
+        srt = lambda d: [{"fam": k, "n": v} for k, v in sorted(d.items(), key=lambda kv: -kv[1])]
+        return {"genres": srt(per), "families": srt(fams)}
 
     def stats(self, days):
         conn = db.connect()
@@ -1156,11 +1285,7 @@ class AdminHandler(BaseHandler):
                                 WHERE p.started>=? GROUP BY t.artist_key ORDER BY n DESC LIMIT 15""", since),
             # same order as the song picker: album genre you set, artist genre you set, the song's tag, the artist's.
             # (Grouped by position: "genre" alone would group by the raw tag column of the same name.)
-            "genres": q("""SELECT COALESCE(NULLIF(ag.family,''), NULLIF(a.genre_override,''), NULLIF(t.genre_family,''),
-                                           NULLIF(a.genre_family,''), 'unknown') AS fam, COUNT(*) n
-                           FROM plays p JOIN tracks t ON t.id=p.track_id LEFT JOIN artists a ON a.artist_key=t.artist_key
-                                        LEFT JOIN album_genres ag ON ag.album_key=t.album_key
-                           WHERE p.started>=? GROUP BY 1 ORDER BY n DESC""", since),
+            **self._genre_mix(conn, since),
             "decades": q("""SELECT (t.year/10)*10 decade, COUNT(*) n FROM plays p JOIN tracks t ON t.id=p.track_id
                             WHERE p.started>=? AND t.year IS NOT NULL GROUP BY decade ORDER BY decade""", since),
             "liked": q("""SELECT t.artist, t.title, COUNT(*) n FROM likes l JOIN tracks t ON t.id=l.track_id

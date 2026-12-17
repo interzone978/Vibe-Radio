@@ -386,12 +386,8 @@ class PopularityManager:
                 retry = retry or 6 * 3600          # busy: try ListenBrainz again in ~6 hours
             except MaybeNoData:
                 lb, retry = [], retry or 3 * 86400  # probably nothing there: check again in a few days
-        fam = ""
-        for tag in tags:  # tags are sorted by votes, so use the top one that maps to a family
-            f = genre_family(tag)
-            if f and f != "other":
-                fam = f
-                break
+        fam = genre_family(", ".join(tags)) if tags else ""   # sorted by votes: the top one decides, a later one may refine
+        fam = "" if fam == "other" else fam
         checked = self._retry_in(retry) if retry else time.time()
 
         def apply(c):   # one quick burst; the slow network lookups are already done

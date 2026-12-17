@@ -1,6 +1,6 @@
 ; Vibe Radio installer (Inno Setup). Built by Build-Setup.bat - you don't need to open this file.
 #define AppName "Vibe Radio"
-#define AppVersion "1.0.19"
+#define AppVersion "1.0.23"
 ; Absolute path to PowerShell (safer than relying on PATH)
 #define PS "{sys}\WindowsPowerShell\v1.0\powershell.exe"
 #ifndef StageDir
@@ -44,6 +44,7 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 Name: "{app}\data"; Flags: uninsneveruninstall
 Name: "{app}\backups"; Flags: uninsneveruninstall
 Name: "{app}\station_ids"; Flags: uninsneveruninstall
+Name: "{app}\show_clips"; Flags: uninsneveruninstall
 
 [Files]
 Source: "..\station\*.py"; DestDir: "{app}\station"; Flags: ignoreversion

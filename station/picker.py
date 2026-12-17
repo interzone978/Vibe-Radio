@@ -28,16 +28,11 @@ import db
 import pairs
 import plexsonic
 from config import DATA_DIR
-from textutil import FAMILY_NAMES, GENRE_NEIGHBOURS, UMBRELLA_GENRES, album_is_live, artist_key, genre_family, tag_items, tag_tokens
+from textutil import FAMILY_NAMES, GENRE_NAMES, PARENT, UMBRELLA_GENRES, album_is_live, genre_distance, refine_genre, artist_key, genre_family, tag_items, tag_tokens
 
-# NEAR[a, b]: 0 = same group, 1 = neighbours, 2 = far apart
-NEAR = np.full((len(FAMILY_NAMES), len(FAMILY_NAMES)), 2, dtype=np.int64)
-for _i, _a in enumerate(FAMILY_NAMES):
-    NEAR[_i, _i] = 0
-    for _b in GENRE_NEIGHBOURS[_a]:
-        NEAR[_i, FAMILY_NAMES.index(_b)] = 1
-NEAR[:, FAMILY_NAMES.index("other")] = 1        # 'other' is too vague to call far from anything
-NEAR[FAMILY_NAMES.index("other"), :] = 1
+# how far apart two genres are: 0 same, 1 same family / linked sub-genres, 2 neighbouring families, 3 far
+NEAR = np.array([[genre_distance(a, b) for b in GENRE_NAMES] for a in GENRE_NAMES], dtype=np.int64)
+FAMILY_OF = np.array([FAMILY_NAMES.index(PARENT.get(g, "other")) for g in GENRE_NAMES], dtype=np.int64)
 
 log = logging.getLogger("picker")
 
@@ -128,7 +123,8 @@ class Library:
                    t.year, t.popularity, t.analyzed, t.loudness, t.key_pc, t.key_mode, t.key_conf, t.bpm,
                    t.in_db, t.in_bpm, t.in_bright, t.in_flux, t.out_db, t.out_bpm, t.out_bright, t.out_flux,
                    COALESCE(a.pop_has_data, 0) AS pop_has_data, COALESCE(a.boost, 1) AS artist_boost,
-                   COALESCE(ab.boost, 1) AS album_boost, COALESCE(lk.n, 0) AS likes
+                   COALESCE(ab.boost, 1) AS album_boost, COALESCE(lk.n, 0) AS likes,
+                   t.duration, t.cue_in, t.cue_out
             FROM tracks AS t NOT INDEXED
                           LEFT JOIN artists a ON a.artist_key = t.artist_key
                           LEFT JOIN album_genres ag ON ag.album_key = t.album_key
@@ -167,9 +163,21 @@ class Library:
         else:
             keys = ["#%d" % i for i in cols["id"]]
         self.song_names, self.song = intern(keys)
-        fam_idx = {f: i for i, f in enumerate(FAMILY_NAMES)}
-        self.family = np.array([fam_idx.get(f, -1) for f in cols["genre_family"]], dtype=np.int64)
+        fam_idx = {f: i for i, f in enumerate(GENRE_NAMES)}
         use_plex = s["plex_info_enabled"]
+        # a general genre ("punk") made specific from the album's or artist's Plex styles and MusicBrainz tags
+        refined = {}
+
+        def genre_of(g, al_st, pl_st, mb):
+            if g not in PARENT or g == "other":
+                return g
+            k = (g, al_st, pl_st, mb)
+            if k not in refined:
+                refined[k] = refine_genre(g, al_st if use_plex else "", pl_st if use_plex else "", mb)
+            return refined[k]
+        self.family = np.array([fam_idx.get(genre_of(g, al, pl, mb), -1) for g, al, pl, mb in
+                                zip(cols["genre_family"], cols["album_styles"], cols["plex_styles"], cols["mb_tags"])],
+                               dtype=np.int64)
         if use_plex:
             # no genre yet: Plex's genre/style for the album
             cache = {}
@@ -242,6 +250,9 @@ class Library:
         self.artist_similar = [frozenset(x) for x in sims]
         self.year = np.array([y or -1 for y in cols["year"]], dtype=np.int64)
         self.decade = np.where(self.year > 0, self.year // 10 * 10, -1)
+        # how long each song plays on air (after trimming silence), for fitting songs to show start and end times
+        self.length = np.array([((co - (ci or 0)) if co else (du or 0)) or 0.0
+                                for du, ci, co in zip(cols["duration"], cols["cue_in"], cols["cue_out"])], dtype=np.float32)
 
         def col(name, default=np.nan):
             a = np.array(cols[name], dtype=np.float64)      # None becomes NaN
@@ -359,7 +370,7 @@ def parse_years(text):
 SNAPSHOT_PATH = os.path.join(DATA_DIR, "songlist.cache")
 SNAPSHOT_EVERY = 1800
 BACKGROUND_EVERY = 900        # new analysis / popularity results: a fresh song list at most every 15 minutes
-SNAPSHOT_VERSION = 8
+SNAPSHOT_VERSION = 10
 _SNAPSHOT_KEYS = ("min_track_seconds", "max_track_seconds", "treat_duplicates_as_same", "skip_nonsongs", "nonsong_words",
                   "holiday_words", "holiday_folders", "boosts_enabled", "likes_enabled", "like_boost", "new_boost", "new_years",
                   "plex_info_enabled")
@@ -404,6 +415,8 @@ class Picker:
         self.lib = None
         self.reload_requested = True
         self.queue = []          # track ids requested from the admin page
+        self._shows_cache = (0.0, [])
+        self.last_show = None    # the show on air when the last song picked will play
         self.history = []        # recent picks: dicts with family, decade, idx
         self.pending = []        # picked but not yet started: (track_id, artist_key, album_key, song_idx, time)
         self.rng = random.Random()
@@ -570,15 +583,48 @@ class Picker:
             self.lib = Library(self.settings)
 
     # ---------- shows
+    def shows_changed(self):
+        self._shows_cache = (0.0, [])
+
+    def _shows(self):
+        ts, rows = self._shows_cache
+        if time.time() - ts > 30:
+            try:
+                rows = [dict(r) for r in db.connect().execute("SELECT * FROM shows WHERE enabled=1")]
+            except Exception:
+                rows = []
+            self._shows_cache = (time.time(), rows)
+        return rows
+
+    def show_by_id(self, sid):
+        for r in self._shows():
+            if r["id"] == sid:
+                return r
+        return None
+
+    def show_changes(self, t0, t1):
+        """Minute marks in (t0, t1] where the show on air changes: [(time, show before, show after)]."""
+        out = []
+        if not self.settings["shows_enabled"] or not self._shows():
+            return out
+        prev = self.active_show(t0)
+        t = (int(t0) // 60 + 1) * 60
+        while t <= t1:
+            cur = self.active_show(t)
+            if (cur or {}).get("id") != (prev or {}).get("id"):
+                out.append((t, prev, cur))
+            prev = cur
+            t += 60
+        return out
+
     def active_show(self, when=None):
         if not self.settings["shows_enabled"]:
             return None
+        if isinstance(when, (int, float)):
+            when = datetime.datetime.fromtimestamp(when)
         now = when or datetime.datetime.now()
         minute = now.hour * 60 + now.minute
-        try:
-            rows = db.connect().execute("SELECT * FROM shows WHERE enabled=1").fetchall()
-        except Exception:
-            return None
+        rows = self._shows()
         for r in rows:
             days = {int(d) for d in (r["days"] or "").split(",") if d.strip().isdigit()}
             st, en = _hm(r["start"], 0), _hm(r["end"], 0)
@@ -594,8 +640,11 @@ class Picker:
         lib = self.lib
         kind, val = show["kind"], (show["value"] or "").strip()
         if kind == "genre":
-            fam = FAMILY_NAMES.index(val) if val in FAMILY_NAMES else -2
-            return lib.family == fam
+            if val in FAMILY_NAMES and val != "other":          # a whole family: "punk" = all punk sub-genres
+                ok = lib.family >= 0
+                return ok & (FAMILY_OF[np.where(ok, lib.family, 0)] == FAMILY_NAMES.index(val))
+            g = GENRE_NAMES.index(val) if val in GENRE_NAMES else -2
+            return lib.family == g
         if kind == "style":
             return np.isin(lib.artist, self._style_artists(lib, val))
         if kind == "decade":
@@ -760,9 +809,9 @@ class Picker:
                 far_cost = 0.17 * jump * jump + (4.0 if jump >= 0.99 else 0.0)
                 if sim is not None:
                     far_cost = far_cost * (1 - sim)      # shared detailed tags make a "far" group step a close one
-                    # neighbouring groups, but both artists have detailed tags and share none: that's a far step too
-                    p_jump -= np.where((dist == 1) & tagged & (sim < 0.05), 0.17 * jump * jump, 0)
-                p_jump -= np.where(dist == 2, far_cost, 0)
+                    # neighbouring families, but both artists have detailed tags and share none: that's a far step too
+                    p_jump -= np.where((dist == 2) & tagged & (sim < 0.05), 0.17 * jump * jump, 0)
+                p_jump -= np.where(dist == 3, far_cost, 0)
                 p_jump -= np.where(dist == -1, jump * 0.2, 0)     # no genre at all: a small doubt
         decs = [h["decade"] for h in self.history[-4:] if h["decade"] >= 0]
         if len(decs) >= 3 and len(set(decs)) == 1 and not (show and show["kind"] in ("decade", "year")):
@@ -902,11 +951,14 @@ class Picker:
                     break
         return out
 
-    def pick(self, current_id=None, allow_pair=True):
-        """Return track id of the next song, or None if the library is empty."""
+    def pick(self, current_id=None, allow_pair=True, at=None, fit=None):
+        """Return track id of the next song, or None if the library is empty.
+        at = when the song will start (epoch seconds; default now): the show and time-of-day mood then apply.
+        fit = seconds left until a show starts or ends: songs whose length lands it on time are preferred."""
         self.refresh()
         with self.lock:
             self.last_request_id = None
+            self.last_show = self.active_show(at)
             self._ensure_loaded()
             lib, s = self.lib, self.settings
             if lib.n == 0:
@@ -945,7 +997,7 @@ class Picker:
             if not m.any():
                 m = ~lib.nonsong if (~lib.nonsong).any() else np.ones(lib.n, dtype=bool)
             reason = []
-            show = self.active_show()
+            show = self.last_show
             if show:
                 sm = m & self._show_mask(show)
                 if sm.any() and self.rng.random() < (show["share"] if show["share"] is not None else 0.8):
@@ -981,7 +1033,7 @@ class Picker:
                     np_rng = np.random.default_rng(self.rng.getrandbits(32))
                     extra = np_rng.choice(extra, size=min(40, len(extra)), replace=False)
                     cand = np.unique(np.concatenate([cand, extra]))
-            mood, mstrength = self.current_mood()
+            mood, mstrength = self.current_mood(datetime.datetime.fromtimestamp(at) if at else None)
             sparts, dparts = {}, {}
             nc = len(cand)
             comp = {
@@ -992,6 +1044,7 @@ class Picker:
                 "dup": -(0.4 * lib.dup_copy[cand]) if s["prefer_original_versions"] else np.zeros(nc),
                 "sound": np.broadcast_to(np.asarray(self._sound_alike(cur, cand), dtype=float), (nc,)),
                 "chance": np.array([self.rng.random() for _ in range(nc)]) * s["randomness"],
+                "fit": self._fit_score(cand, fit),
             }
             score = sum(comp.values())
             ranked = np.argsort(-score)
@@ -1026,6 +1079,26 @@ class Picker:
                 self.last_detail = None
             return self._commit(chosen)
 
+    def _fit_score(self, cand, fit):
+        """Backtiming: with a show starting or ending soon, prefer a song that ends right on that minute
+        (or leaves room for at least one more song). Songs are never cut, so landing late beats a bad gap."""
+        n = len(cand)
+        if fit is None or fit <= 0 or fit > 15 * 60:
+            return np.zeros(n)
+        d = self.lib.length[cand].astype(float)
+        d = np.where(d > 0, d, 210.0)
+        out = np.zeros(n)
+        lands = (d >= fit) & (d <= fit + 55)                 # ends within the minute the show starts
+        room = d <= fit - 150                                # leaves room for another song
+        awkward = (d < fit) & ~room                          # leaves a gap too short for a song
+        over = d > fit + 55
+        out += np.where(lands, 0.6, 0)
+        out -= np.where(awkward, 0.5, 0)
+        out -= np.where(over, 0.6 * np.minimum(1.0, (d - fit - 55) / 120), 0)
+        if fit <= 150:            # only one more song fits: landing on time matters most
+            out *= 1.5
+        return out
+
     def _explain(self, cur, cand, pos, chosen, comp, sparts, dparts, ranked, show, pool, mood, in_season, connected_start):
         """What got this song picked, in plain words: each part of the score compared with the other candidates."""
         lib, s = self.lib, self.settings
@@ -1058,13 +1131,16 @@ class Picker:
         # genre and style
         dist = dparts.get("dist")
         fam_now = int(lib.family[chosen])
-        fname = FAMILY_NAMES[fam_now] if 0 <= fam_now < len(FAMILY_NAMES) else "no genre"
+        fname = GENRE_NAMES[fam_now] if 0 <= fam_now < len(GENRE_NAMES) else "no genre"
         last = dparts.get("last_family")
-        lname = FAMILY_NAMES[last] if last is not None and 0 <= last < len(FAMILY_NAMES) else None
+        lname = GENRE_NAMES[last] if last is not None and 0 <= last < len(GENRE_NAMES) else None
         if dist is not None:
             d = int(dist[pos])
-            jn = {0: "same genre group (%s)" % fname, 1: "neighbouring genre group: %s → %s" % (lname, fname),
-                  2: "a far genre jump: %s → %s" % (lname, fname), -1: "this song has no genre"}.get(d, fname)
+            same_fam = lname and PARENT.get(lname) == PARENT.get(fname)
+            jn = {0: "same genre (%s)" % fname,
+                  1: ("%s → %s (same family)" if same_fam else "%s → %s (closely related)") % (lname, fname),
+                  2: "neighbouring genre families: %s → %s" % (lname, fname),
+                  3: "a far genre jump: %s → %s" % (lname, fname), -1: "this song has no genre"}.get(d, fname)
             add("jump", "Genre step", dparts["jump"], jn)
         sim = dparts.get("sim")
         if sim is not None and self.history:
@@ -1106,6 +1182,10 @@ class Picker:
             add("mood", "%s hours" % mood.capitalize(), comp["mood"], "energy %s" % ("high" if lib.energy[chosen] > 0.6 else "low" if lib.energy[chosen] < 0.4 else "medium"))
         if np.any(comp["dup"]):
             add("dup", "Original versions first", comp["dup"], "a copy on a compilation" if comp["dup"][pos] < 0 else "the original release")
+        if np.any(comp["fit"]):
+            ln = float(lib.length[chosen]) or 210.0
+            add("fit", "Fitting the schedule", comp["fit"],
+                "%d:%02d long; a show starts or ends soon and the station plans songs to land on that minute" % (ln // 60, ln % 60))
         add("chance", "Chance", comp["chance"], "a bit of randomness so the station doesn't always do the same thing")
 
         # things that changed how often it came up at all (before scoring)
@@ -1130,10 +1210,10 @@ class Picker:
         neg_f = sorted([f for f in factors if f["value"] < -0.02 and f["key"] != "chance"], key=lambda f: f["value"])
         lab = {"join": "a smooth join", "jump": "a good genre step", "tags": "a close style match", "run": "a change of genre",
                "era": "a change of decade", "sound": "a similar sound", "pop": "popularity", "mood": "the time-of-day mood",
-               "dup": "being the original version"}
+               "dup": "being the original version", "fit": "fitting the show schedule"}
         hurt = {"join": "a rough join", "jump": "the genre step", "tags": "few shared styles", "run": "too many of the same genre",
                 "era": "the same decade again", "sound": "a different sound", "pop": "low popularity", "mood": "the mood",
-                "dup": "being a compilation copy"}
+                "dup": "being a compilation copy", "fit": "its length (a show starts or ends soon)"}
         if pos_f:
             summary = "Picked mainly for " + " and ".join(lab[f["key"]] for f in pos_f[:2])
         else:

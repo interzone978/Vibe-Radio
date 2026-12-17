@@ -29,6 +29,7 @@ from mixer import Broadcaster, Mixer  # noqa: E402
 from picker import Picker  # noqa: E402
 from popularity import PopularityManager  # noqa: E402
 import plexsonic  # noqa: E402
+from hours import StationHours  # noqa: E402
 from server import AdminHandler, PublicHandler, make_server  # noqa: E402
 
 RESTART_EXIT_CODE = 3
@@ -111,6 +112,8 @@ class App:
         self.picker = Picker(self.settings)
         self.art = ArtStore(self.settings)
         self.mixer = Mixer(self.settings, self.picker, self.broadcaster, on_pick=lambda row: self.art.prefetch(row["id"]))
+        self.hours = StationHours(self.settings)
+        self.mixer.hours = self.hours
         self.picker.on_fresh_list = lambda: self.mixer.replan(0)
         self.analyzer = AnalysisManager(self.settings, should_pause=self._full_scan_running)
         self.popularity = PopularityManager(self.settings, on_update=lambda: self.picker.request_reload(background=True))
@@ -318,14 +321,10 @@ class App:
         while not self.stop_event.wait(60):
             n += 1
             self.update_peak()
-            # a show starting or ending (or a new day) re-plans the line-up
+            # The line-up is planned by when each song will play, so shows are already in it. This is the backup:
+            # if timing drifted (skips, requests) and a planned song now falls in a different show, re-plan from there.
             try:
-                import datetime
-                show = self.picker.active_show()
-                key = ((show or {}).get("id"), datetime.date.today())
-                if getattr(self, "_last_sched", None) not in (None, key):
-                    self.mixer.replan(0)
-                self._last_sched = key
+                self.mixer.check_schedule()
             except Exception:
                 log.exception("schedule check")
             if n % 5 == 0:   # listener counts for the Stats tab
@@ -360,6 +359,7 @@ class App:
         make_server(s["admin_port"], AdminHandler, self)
         log.info("Public page: http://<this-pc>:%d/   Admin: http://localhost:%d/", s["public_port"], s["admin_port"])
         os.makedirs(s.path_setting("station_id_folder"), exist_ok=True)
+        os.makedirs(s.path_setting("show_clip_folder"), exist_ok=True)
         watchdog.start(s["admin_port"], audio_last=lambda: self.mixer.last_emit, audio_expected=self.on_air)
         threading.Thread(target=self._scan_loop, name="scanner", daemon=True).start()
         threading.Thread(target=self._housekeeping_loop, name="housekeeping", daemon=True).start()

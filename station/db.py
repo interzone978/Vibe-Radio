@@ -28,6 +28,8 @@ EXTRA_COLUMNS = [
     ("pairs", "score", "REAL", False),
     ("requests", "played_ts", "REAL", False),
     ("artists", "genre_override", "TEXT", False),     # a genre group you chose for this artist
+    ("shows", "open_clip", "TEXT", False),            # file in the show clip folder played as the show begins
+    ("shows", "close_clip", "TEXT", False),           # ... and as it ends
     ("artists", "dz_top", "TEXT", False),             # Deezer top songs (JSON list, most popular first)
     ("artists", "lb_top", "TEXT", False),             # ListenBrainz top songs
     ("artists", "dz_checked", "REAL", False),         # when the Deezer lane last looked this artist up
@@ -82,6 +84,9 @@ CREATE TABLE IF NOT EXISTS pairs (
 CREATE TABLE IF NOT EXISTS likes (track_id INTEGER, client TEXT, ts REAL, PRIMARY KEY (track_id, client));
 CREATE TABLE IF NOT EXISTS requests (
     id INTEGER PRIMARY KEY, track_id INTEGER, client TEXT, name TEXT, ts REAL, status TEXT, note TEXT
+);
+CREATE TABLE IF NOT EXISTS off_hours (
+    id INTEGER PRIMARY KEY, days TEXT, start TEXT, end TEXT, enabled INTEGER DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS shows (
     id INTEGER PRIMARY KEY, name TEXT, days TEXT, start TEXT, end TEXT, kind TEXT, value TEXT,
@@ -173,14 +178,16 @@ def init():
 
 def upgrade_genres_v2():
     """1.0.9: genre tags are now read one tag at a time (most-voted first), and more tags are known.
+    1.0.22: sub-genres (hardcore, post-punk/goth, noise rock…).
     Re-sort every stored genre once. Runs in the background, in small steps."""
     conn = connect()
-    if get_meta(conn, "genre_map_v2"):
+    if get_meta(conn, "genre_map_v3"):
         return
     from textutil import genre_family
     log.info("Updating genre groups for the new genre map (one-time, in the background)…")
-    arts = conn.execute("SELECT artist_key, mb_tags FROM artists WHERE COALESCE(mb_tags,'') != ''").fetchall()
-    fam = {r["artist_key"]: genre_family(r["mb_tags"]) for r in arts}
+    arts = conn.execute("SELECT artist_key, mb_tags, plex_styles FROM artists "
+                        "WHERE COALESCE(mb_tags,'') != '' OR COALESCE(plex_styles,'') != ''").fetchall()
+    fam = {r["artist_key"]: genre_family(r["mb_tags"] or r["plex_styles"]) for r in arts}
     fam = {k: ("" if v == "other" else v) for k, v in fam.items()}
     items = list(fam.items())
     for i in range(0, len(items), 2000):
@@ -200,7 +207,7 @@ def upgrade_genres_v2():
                 g = fam.get(r["artist_key"], "") or (g or "")
             upd.append((g, r["id"]))
         write(lambda c, upd=upd: c.executemany("UPDATE tracks SET genre_family=? WHERE id=?", upd))
-    write(lambda c: set_meta(c, "genre_map_v2", "1"))
+    write(lambda c: set_meta(c, "genre_map_v3", "1"))
     log.info("Genre groups updated")
 
 

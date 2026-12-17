@@ -167,6 +167,11 @@ SCHEMA = [
     # ---- Shows
     dict(key="shows_enabled", group="Shows", label="Scheduled shows", type="bool", default=True,
          help="Shows are set up on the Shows tab."),
+    dict(key="station_hours_enabled", group="Shows", label="Station hours", type="bool", default=False,
+         help="Go off the air by itself at set times (set them up on the Shows tab). The admin page keeps working while it's off."),
+    dict(key="show_clip_folder", group="Shows", label="Show clip folder", type="str", default="show_clips",
+         help="Opening and closing clips for shows. Relative to the station folder, or a full path. "
+              "Clips can also be uploaded from the show editor."),
 
     # ---- Station IDs
     dict(key="station_ids_enabled", group="Station IDs", label="Play station ID clips", type="bool", default=True,

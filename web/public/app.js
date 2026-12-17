@@ -35,7 +35,29 @@
     audio.volume = parseFloat(e.target.value);
     try { localStorage.setItem("vr-volume", e.target.value); } catch (err) {}
   });
-  audio.addEventListener("error", () => { if (playing) setPlaying(false); });
+  audio.addEventListener("error", () => { if (playing) { resumeOnAir = offAir; setPlaying(false); } });
+  audio.addEventListener("ended", () => { if (playing) { resumeOnAir = true; setPlaying(false); } });
+
+  // Off the air (station hours): the button waits, and playing starts again by itself when it's back on
+  let offAir = false, resumeOnAir = false;
+  function showOffAir(info) {
+    const was = offAir;
+    offAir = !!info;
+    $("play").disabled = offAir;
+    if (offAir) {
+      if (playing) { resumeOnAir = true; stop(); }
+      $("play-label").textContent = "Off the air";
+      const back = info.back ? new Date(info.back * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : null;
+      $("title").textContent = "Off the air";
+      $("artist").textContent = back ? "Back at " + back : "Back soon";
+      $("album").innerHTML = "&nbsp;";
+      $("prog").hidden = true;
+      lastId = null;                    // show the song again when it's back on
+    } else if (was) {
+      $("play-label").textContent = "Listen";
+      if (resumeOnAir) { resumeOnAir = false; setTimeout(start, 1500); }
+    }
+  }
 
   // Lock-screen / car display controls
   if ("mediaSession" in navigator) {
@@ -46,7 +68,7 @@
   // The phone (lock screen, CarPlay) gets ONE picture per song: the cover, with its real size and type,
   // or the station logo when the song has none. (Offering both made iPhones always pick the bigger logo.)
   const LOGO = { src: new URL("icon-512.png", location.href).href, sizes: "512x512", type: "image/png" };
-  let artFor = null;
+  let artFor = null, lastClip = null;
   function setMeta(n, station, art) {
     navigator.mediaSession.metadata = new MediaMetadata({
       title: n.title || "", artist: n.artist || "", album: n.album || station, artwork: [art],
@@ -139,11 +161,45 @@
     return Math.floor(m / 60) + " hr ago";
   }
 
+  // ---------- progress bar: time played / time left of the current song
+  let clockOffset = 0, prog = null;          // prog = {started, length} of the song on air
+  const mmss = (s) => { s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
+  function playerLag() {
+    // a player keeps a few seconds of the stream buffered: what you hear is that far behind the station
+    try {
+      if (playing && audio.buffered.length) return Math.max(0, Math.min(30, audio.buffered.end(audio.buffered.length - 1) - audio.currentTime));
+    } catch (e) {}
+    return 0;
+  }
+  function tickProgress() {
+    if (!prog || !prog.length) { $("prog").hidden = true; return; }
+    const now = Date.now() / 1000 + clockOffset - playerLag();
+    const el = Math.min(prog.length, Math.max(0, now - prog.started));
+    $("prog").hidden = false;
+    $("progFill").style.width = (el / prog.length) * 100 + "%";
+    $("progEl").textContent = mmss(el);
+    $("progLeft").textContent = "-" + mmss(prog.length - el);
+  }
+  setInterval(tickProgress, 1000);
+
   function render(d) {
+    showOffAir(d.off_air);
+    if (d.off_air) { prog = null; return; }
+    if (d.server_time) clockOffset = d.server_time - Date.now() / 1000;
+    prog = d.clip || !d.now ? null : { started: d.now.started, length: d.now.length || d.now.duration };
+    tickProgress();
     document.title = d.now ? `${d.now.artist} – ${d.now.title} | ${d.station}` : d.station;
     $("station").textContent = d.station;
-    $("show").hidden = !d.show;
-    $("show").textContent = d.show ? "On now: " + d.show : "";
+    $("show").hidden = !d.show && !d.clip;
+    $("show").textContent = d.clip ? "Now: " + d.clip : d.show ? "On now: " + d.show : "";
+    // a show's opening/closing clip: shown on the lock screen / car display too
+    if (d.clip && d.clip !== lastClip && "mediaSession" in navigator) {
+      artFor = "clip";
+      setMeta({ title: d.clip, artist: d.station }, d.station, LOGO);
+    } else if (!d.clip && lastClip && d.now) {
+      updateMediaSession(d);
+    }
+    lastClip = d.clip || null;
     const n = d.now;
     current = n;
     if (n) {
